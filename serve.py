@@ -4,6 +4,7 @@ import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import re
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -13,17 +14,26 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent
 
+class DashboardServer(ThreadingHTTPServer):
+    # A page starts several independent metric/report requests together.
+    request_queue_size = 64
+    daemon_threads = True
+
 
 def release_read_path(path):
     return bool(re.fullmatch(r"/api/prompt-releases/(?:state|versions|observations|history|capabilities|versions/[A-Za-z0-9_-]{1,64})", path))
 
+def diagnostic_read_path(path):
+    return bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
+
 
 class DashboardHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, prometheus_url, agent_api_url="http://127.0.0.1:8090",
-                 tempo_url="http://127.0.0.1:3200", **kwargs):
+                 tempo_url="http://127.0.0.1:3200", langfuse_url=None, **kwargs):
         self.prometheus_url = prometheus_url.rstrip("/")
         self.agent_api_url = agent_api_url.rstrip("/")
         self.tempo_url = tempo_url.rstrip("/")
+        self.langfuse_url = (langfuse_url or os.getenv("LANGFUSE_BASE_URL", "http://127.0.0.1:13000")).rstrip("/")
         # Requests to the local data source should bypass system HTTP proxies.
         self.opener = build_opener(ProxyHandler({}))
         super().__init__(*args, directory=str(ROOT), **kwargs)
@@ -48,6 +58,20 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if path == "/healthz":
             self._reply(200, b"ok\n", "text/plain; charset=utf-8", head_only=head_only)
             return
+        if path == "/telemetry/langfuse/status":
+            origin = urlsplit(self.langfuse_url)
+            available = False
+            safe = origin.scheme in {"http", "https"} and origin.hostname and not origin.username and not origin.password
+            if safe:
+                try:
+                    with self.opener.open(Request(self.langfuse_url + "/api/public/health", headers={"Accept":"application/json"}), timeout=3) as response:
+                        available = response.status == 200
+                except (HTTPError, URLError, TimeoutError, OSError):
+                    pass
+            payload = {"available": available, "baseUrl": self.langfuse_url if safe else None,
+                       "projectId": os.getenv("LANGFUSE_INIT_PROJECT_ID", "chipchain-agent")}
+            self._reply(200, json.dumps(payload).encode(), "application/json", head_only=head_only, no_store=True)
+            return
         if path in {"/telemetry/prometheus/ready", "/telemetry/tempo/ready"}:
             upstream = (self.prometheus_url + "/-/ready" if "prometheus" in path
                         else self.tempo_url + "/ready")
@@ -56,7 +80,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if path == "/api/evaluations" or path.startswith("/api/evaluations/"):
             self._proxy_quality(head_only=head_only)
             return
-        if release_read_path(path):
+        if release_read_path(path) or diagnostic_read_path(path):
             self._proxy_quality(head_only=head_only)
             return
         if path.startswith("/api/"):
@@ -97,6 +121,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         body = None
         if self.command in {"POST", "PUT"}:
             headers.update({"Content-Type": "application/json", "X-Requested-With": self.headers.get("X-Requested-With", "")})
+            if self.headers.get("Idempotency-Key"):
+                headers["Idempotency-Key"] = self.headers["Idempotency-Key"]
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         request = Request(self.agent_api_url + self.path, headers=headers,
                           data=body, method="HEAD" if head_only else self.command)
@@ -139,7 +165,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         path = urlsplit(self.path).path
         allowed = ((self.command == "POST" and re.fullmatch(r"/api/evaluations/(?:tasks|experiments|failures|online-failures/capture|runs/[A-Za-z0-9-]{1,36}/cancel|failures/[A-Za-z0-9-]{1,36}/replay)", path))
-                   or (self.command == "PUT" and path == "/api/evaluations/baselines"))
+                   or (self.command == "PUT" and (path == "/api/evaluations/baselines" or re.fullmatch(r"/api/evaluations/(?:failures/[A-Za-z0-9-]{1,36}/triage|runs/[A-Za-z0-9-]{1,36}/cases/[A-Za-z0-9_-]{1,64}/[0-9]{1,2}/review)",path))))
         if allowed:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -153,7 +179,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 return
             self._proxy_quality()
             return
-        if path == "/api/evaluations" or path.startswith(("/api/evaluations/", "/api/prompt-releases/")):
+        if path == "/api/evaluations" or path.startswith(("/api/evaluations/", "/api/prompt-releases/", "/api/diagnostics/")):
             body = json.dumps({"detail": "read-only quality proxy"}).encode()
             self._reply(405, body, "application/json; charset=utf-8", no_store=True)
             return
@@ -178,7 +204,7 @@ def main():
     args = parser.parse_args()
     handler = partial(DashboardHandler, prometheus_url=args.prometheus_url,
                       agent_api_url=args.agent_api_url, tempo_url=args.tempo_url)
-    with ThreadingHTTPServer((args.host, args.port), handler) as server:
+    with DashboardServer((args.host, args.port), handler) as server:
         print(f"Dashboard: http://{args.host}:{args.port}; Prometheus: {args.prometheus_url}", flush=True)
         try:
             server.serve_forever()
