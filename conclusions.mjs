@@ -1,0 +1,26 @@
+const labels={INCOMPLETE:'评测尚未完整结束',NEEDS_ATTENTION:'有问题需要处理',PASSED_OBSERVED:'本次样本通过',NO_SAMPLES:'尚无有效样本'};
+const groups={environment:'环境/依赖',quality:'回答或业务结果',safety:'安全与审批',timeout:'超时',budget:'超预算',cancelled:'取消'};
+const node=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n;};
+export function conclusionText(report,comparison){
+ const analysis=report.analysis;
+ if(!analysis)return '旧报告未附结论分析，可查看原始指标与证据。';
+ const parts=[labels[analysis.conclusion]||analysis.conclusion,`${analysis.sampleCount} 个执行样本 · ${analysis.failedCases} 个未通过/未完成`];
+ if(!comparison)parts.push('没有兼容基线结论，不能判断相对改善');
+ else if(comparison.comparison?.paired){const p=comparison.comparison.paired;parts.push(`配对 ${p.pairedCount} · 改善 ${p.improved} · 退步 ${p.regressed}${p.sufficient?'':' · 样本较少'}`);}
+ return parts.join('；');
+}
+export function renderConclusion(host,report,comparison){
+ if(!host)return;host.replaceChildren(node('h3',conclusionText(report,comparison)));
+ for(const [key,count] of Object.entries(report.analysis?.failureGroups||{}))host.append(node('span',`${groups[key]||key} ${count}`,'conclusion-tag'));
+ const pairs=comparison?.comparison?.paired;
+ if(pairs)host.append(node('p',`未配对：基线 ${pairs.baselineUnmatched} / 当前 ${pairs.candidateUnmatched}。耗时均值差 ${pairs.latencyMeanDeltaMs==null?'未采集':pairs.latencyMeanDeltaMs.toFixed(0)+' ms'}${pairs.latencyInterval?`，95% 描述区间 ${pairs.latencyInterval.low.toFixed(0)}～${pairs.latencyInterval.high.toFixed(0)} ms`:'，配对耗时不足 5 个，不展示区间'}。`,'diagnostic-note'));
+ for(const metric of comparison?.comparison?.metricDeltas||[]){if(metric.name==='estimated_model_cost')host.append(node('p',metric.comparable&&metric.delta!=null?`同口径主执行费用：${metric.before.toFixed(6)} → ${metric.after.toFixed(6)}，变化 ${metric.delta>=0?'+':''}${metric.delta.toFixed(6)}（币种见费用指标）。`:`费用变化：${metric.reason||'缺少可比较费用，不能计算节省率'}`,'diagnostic-note'));}
+ const regressions=comparison?.comparison?.scenarioDiffs?.filter(x=>x.assertionRegression)||[];
+ for(const item of regressions){const button=node('button',`查看退步：${item.scenarioId} · 第 ${item.repetition} 次`,'wb-secondary');button.onclick=()=>{const target=document.querySelector(`[data-case-key="${CSS.escape(item.scenarioId+':'+item.repetition)}"]`);if(target){target.open=true;target.scrollIntoView({behavior:'smooth',block:'center'});}};host.append(button);}
+ const weak=report.analysis?.scenarios?.filter(s=>!s.sufficient)||[];
+ if(weak.length)host.append(node('p',`${weak.length} 个场景少于 5 次执行；不能据此宣称稳定。重复运行也不等于独立业务样本。`,'diagnostic-note'));
+ const stability=document.createElement('details');stability.className='scenario-stability';stability.append(node('summary','各场景的样本与波动'));
+ for(const scenario of report.analysis?.scenarios||[]){const ci=scenario.interval;stability.append(node('p',`${scenario.scenarioId}：${scenario.passedCount}/${scenario.sampleCount} 通过${ci?`，成功率 95% Wilson 区间 ${(ci.low*100).toFixed(1)}%～${(ci.high*100).toFixed(1)}%`:''}；${scenario.hasVariation==null?'单次样本无法判断波动':scenario.hasVariation?'重复结果有差异':'已观察结果一致'}。`,'diagnostic-note'));}
+ if(report.analysis?.scenarios?.length)host.append(stability);
+ host.append(node('p','规则检查、真实模型实验、人工意见分别呈现；此结论不替代提示词发布门禁。','diagnostic-note'));
+}
