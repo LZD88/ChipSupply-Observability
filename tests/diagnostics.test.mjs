@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { routeQueries, sampleLabel, usageLabel } from '../diagnostics.mjs';
+import { creationToken } from '../workbench.mjs';
+test('route quantiles use raw histogram aggregation and disclose small samples',()=>{
+  assert.match(routeQueries('lightweight').p95,/route="lightweight"/);
+  assert.match(routeQueries('').p95,/sum by \(le\)/);
+  assert.doesNotMatch(routeQueries('').p95,/avg/);
+  assert.match(sampleLabel(1),/样本较少/);assert.equal(sampleLabel(null),'尚未采集');
+});
+test('usage never labels missing prices as free',()=>{
+  assert.match(usageLabel(undefined),/尚未采集/);
+  assert.match(usageLabel({usageState:'complete',costState:'complete',inputTokens:100,outputTokens:20,usageCalls:1,modelCalls:1,estimatedCost:0.00014,currency:'USD'}),/0.000140 USD/);
+  assert.match(usageLabel({usageState:'complete',costState:'unavailable',inputTokens:100,outputTokens:20,usageCalls:1,modelCalls:1,accountingVersion:'invocation-v2'}),/费用未知/);
+  assert.match(usageLabel({usageState:'partial',costState:'partial',inputTokens:100,outputTokens:20,usageCalls:1,modelCalls:2}),/小计/);
+  assert.match(usageLabel({usageState:'not-applicable'}),/未调用模型/);
+});
+test('creation retry reuses a token and rejects expired retry identity',()=>{
+  const a=creationToken('/tasks',{fixture:'retry-test'},100);
+  const b=creationToken('/tasks',{fixture:'retry-test'},200);
+  assert.equal(a.key,b.key);
+  assert.notEqual(a.key,creationToken('/tasks',{fixture:'different'},200).key);
+  assert.throws(()=>creationToken('/tasks',{fixture:'retry-test'},86400101),/24 小时/);
+});

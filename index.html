@@ -10,6 +10,7 @@
   <script type="module" src="/quality.mjs"></script>
   <script type="module" src="/workbench.mjs"></script>
   <script type="module" src="/releases.mjs"></script>
+  <script type="module" src="/diagnostics.mjs"></script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳至主要内容</a>
@@ -60,7 +61,7 @@
     <div class="top-actions">
       <span class="live-state" id="live-state"><i></i><span>正在连接数据源</span></span>
       <span class="updated" id="updated">尚未刷新</span>
-      <select id="range" aria-label="趋势时间范围"><option value="1">最近 1 小时</option><option value="6" selected>最近 6 小时</option><option value="24">最近 24 小时</option></select>
+
       <button id="refresh" type="button">刷新数据</button>
     </div>
   </header>
@@ -69,7 +70,7 @@
     <div id="releases-view" hidden>
       <section class="intro"><div><span class="eyebrow">PROMPT RELEASE OBSERVATION</span><h1>提示词发布观测</h1><p>从固定评测到实际请求，查看每个版本的效果与发布依据。</p></div><a href="http://localhost:3000/#prompt-releases">打开提示词管理 ↗</a></section>
       <div id="release-status" role="status"></div>
-      <section class="kpi-grid" id="release-cards"></section>
+    <section class="kpi-grid" id="release-cards"></section>
       <section class="panel release-panel"><h2>过去 24 小时 · 同窗对比</h2><p>成功率反映请求完成情况；每组至少 20 个完整请求才满足推广样本门槛。无 usage 的请求不计为零成本。</p><div class="table-scroll"><table id="release-comparison"></table></div><div id="release-pending"></div></section>
       <section class="panel release-panel"><h2>门禁证据与发布时间线</h2><div id="release-history"></div></section>
     </div>
@@ -80,13 +81,30 @@
     </section>
     <section class="service-strip" aria-label="服务健康状态"><span class="strip-label">服务状态</span><div class="service-health" id="service-health"></div><a href="http://localhost:9090/targets" target="_blank" rel="noopener">查看采集目标 ↗</a></section>
 
+      <section class="investigation-summary" aria-label="请求表现总览">
+      <div class="investigation-heading"><div><span class="eyebrow">REQUEST EXPERIENCE</span><h2>先看体验，再定位问题</h2></div><label>统计窗口<select id="diagnostic-window"><option value="5">最近 5 分钟</option><option value="60" selected>最近 1 小时</option><option value="360">最近 6 小时</option><option value="1440">最近 24 小时</option><option value="10080">最近 7 天</option></select></label></div>
+      <div id="request-overview" class="request-overview"></div>
+      <div class="investigation-actions"><button data-request-quick="all">全部请求</button><button data-request-quick="failure">处理失败</button><button data-request-quick="slow">超过目标耗时</button><button data-request-quick="tool">工具报错</button><label>耗时目标 <input id="request-slow-target" type="number" min="0.1" max="86400" step="0.1" value="10"> 秒</label></div>
+    </section>
+    <section class="panel request-diagnostics" aria-label="处理路径与请求诊断">
+      <div class="panel-head"><div><span class="panel-kicker">REQUEST EXPERIENCE</span><h2>每类问题，分别看响应</h2></div><span id="diagnostic-freshness" class="quality-hint">最近 5 分钟 · 应用全程耗时</span></div>
+      <p class="diagnostic-note">包含安全检查；阶段可能重叠。下方旧版总览保留流式统计口径，不能直接混算。</p>
+      <div id="route-diagnostics" class="diagnostic-routes"></div>
+      <p id="usage-coverage" class="diagnostic-note">模型用量等待采集；缺少用量或单价时费用为未知。</p>
+      <div class="diagnostic-controls"><h3>最近处理记录</h3><select id="request-route-filter" aria-label="按处理方式筛选"><option value="">全部处理方式</option><option value="lightweight">简单问答与查询</option><option value="sandbox">复杂采购与沙箱</option><option value="direct">固定安全回复</option><option value="resume">继续审批流程</option></select><label><input id="diagnostic-all-users" type="checkbox">跨账号（需授权）</label><button id="diagnostic-refresh" type="button" class="wb-secondary">刷新记录</button></div>
+      <form id="request-filter-form" class="request-filters"><label>结果<select id="request-outcome"><option value="">全部结果</option><option value="success">已完成</option><option value="failure">失败</option><option value="rejected">安全拦截</option><option value="cancelled">已停止</option><option value="interrupted">等待确认</option></select></label><label>模型<input id="request-model" placeholder="例如 deepseek-flash" maxlength="100"></label><label>查询编号<input id="request-id-search" placeholder="requestId" maxlength="36"></label><label>开始时间<input id="request-start" type="datetime-local"></label><label>结束时间<input id="request-end" type="datetime-local"></label><label>排序<select id="request-sort"><option value="recent">最近优先</option><option value="slowest">耗时最长</option></select></label><button class="wb-primary" type="submit">筛选请求</button><button id="request-filter-reset" class="wb-secondary" type="button">重置</button></form>
+      <p id="diagnostic-status" role="status"></p><div id="request-diagnostic-list"></div><div class="wb-pagination"><button id="diagnostic-prev" class="wb-secondary">上一页</button><span id="diagnostic-page">第 1 页</span><button id="diagnostic-next" class="wb-secondary">下一页</button></div>
+      <details id="diagnostic-detail" hidden><summary>本次处理详情</summary><div id="diagnostic-detail-content"></div></details>
+    </section>
+
+    <details class="operational-details"><summary>基础设施、历史指标与趋势</summary><label class="legacy-range">历史趋势窗口 <select id="range" aria-label="趋势时间范围"><option value="1">最近 1 小时</option><option value="6" selected>最近 6 小时</option><option value="24">最近 24 小时</option></select></label>
     <section class="kpi-grid" aria-label="核心指标">
       <article class="kpi accent-green"><div class="kpi-head"><span>Agent 成功率</span><svg class="icon"><use href="#icon-check"/></svg></div><strong id="success-rate">—</strong><small>最近 5 分钟 · 完成质量</small><div class="mini-track"><span id="success-track"></span></div></article>
-      <article class="kpi accent-amber"><div class="kpi-head"><span>请求耗时 P95</span><svg class="icon"><use href="#icon-clock"/></svg></div><strong id="request-p95">—</strong><small>95% 的请求低于此值</small><span class="kpi-note" id="latency-note">等待样本</span></article>
-      <article class="kpi accent-blue"><div class="kpi-head"><span>首 Token P95</span><svg class="icon"><use href="#icon-bolt"/></svg></div><strong id="first-token">—</strong><small>用户等待首段回复的时间</small><span class="kpi-note">流式响应体验</span></article>
+      <article class="kpi accent-amber"><div class="kpi-head"><span>执行耗时 P95 · 旧口径</span><svg class="icon"><use href="#icon-clock"/></svg></div><strong id="request-p95">—</strong><small>不包含执行前的安全检查</small><span class="kpi-note" id="latency-note">等待样本</span></article>
+      <article class="kpi accent-blue"><div class="kpi-head"><span>首 Token P95</span><svg class="icon"><use href="#icon-bolt"/></svg></div><strong id="first-token">—</strong><small>旧口径 · 主执行开始后统计</small><span class="kpi-note">流式响应体验</span></article>
       <article class="kpi accent-purple"><div class="kpi-head"><span>活跃请求</span><svg class="icon"><use href="#icon-pulse"/></svg></div><strong id="active-requests">—</strong><small>当前正在执行的任务</small><span class="kpi-note" id="erp-qps">ERP 吞吐 —</span></article>
       <article class="kpi accent-cyan"><div class="kpi-head"><span>Token 速率</span><svg class="icon"><use href="#icon-bolt"/></svg></div><strong id="token-rate">—</strong><small>最近 5 分钟 · Token / 秒</small><span class="kpi-note" id="token-split">输入 — · 输出 —</span></article>
-      <article class="kpi accent-rose"><div class="kpi-head"><span>累计模型成本</span><svg class="icon"><use href="#icon-cost"/></svg></div><strong id="model-cost">—</strong><small>按配置单价累计估算</small><span class="kpi-note">USD · 估算值</span></article>
+      <article class="kpi accent-rose"><div class="kpi-head"><span>历史模型费用 · 旧口径</span><svg class="icon"><use href="#icon-cost"/></svg></div><strong id="model-cost">—</strong><small>与新版逐调用费用不可直接比较</small><span class="kpi-note">USD · 估算值</span></article>
     </section>
 
     <section class="panel preparation-panel" aria-label="环境准备诊断">
@@ -138,6 +156,7 @@
         <div class="trace-links"><a href="http://localhost:3001/d/chipsupply-overview" target="_blank" rel="noopener">打开 Grafana 看板</a><a href="http://localhost:9090" target="_blank" rel="noopener">查询 Prometheus</a><a href="http://localhost:15672" target="_blank" rel="noopener">管理 RabbitMQ</a></div>
       </article>
     </section>
+</details>
     </div>
 
     <section id="quality-view" class="quality-view" hidden aria-label="决策质量">
@@ -150,7 +169,12 @@
         </div>
       </div>
 
-      <section id="evaluation-workbench" class="panel evaluation-workbench" aria-label="评测工作台">
+
+      <div class="wb-run-actions"><span id="wb-progress">请选择一份报告</span><div><button id="wb-cancel" type="button" class="wb-secondary" disabled>取消评测</button><button id="wb-baseline" type="button" class="wb-secondary" disabled>设为比较基线</button><button id="wb-export" type="button" class="wb-secondary" disabled>下载报告</button></div></div>
+      <div class="evaluation-notice"><svg class="icon"><use href="#icon-check"/></svg><span>离线评测 / 测试证据<span class="notice-divider">·</span>基于固定场景的验证结果，不代表线上准确率或采购收益。</span></div>
+      <section class="panel evaluation-landing"><div class="investigation-heading"><div><span class="eyebrow">RESULTS FIRST</span><h2>这次修改，有没有变好？</h2></div><div class="investigation-actions"><button data-open-workbench="task" class="wb-primary">新建评测</button><button data-open-workbench="experiment" class="wb-secondary">对比方案</button><button data-open-workbench="failures" class="wb-secondary">处理失败案例</button></div></div><div id="evaluation-conclusion" aria-live="polite">选择报告后查看结论。</div><h3>近期评测</h3><div id="evaluation-recent" class="evaluation-recent"></div></section>
+      <details id="workbench-disclosure" class="workbench-disclosure"><summary>创建评测、对比实验与案例处理</summary>      <section id="evaluation-workbench" class="panel evaluation-workbench" aria-label="评测工作台">
+        <p id="wb-queue-status" class="wb-message" role="status">正在检查评测执行进程…</p>
         <div class="wb-tabs" role="tablist" aria-label="评测操作">
           <button type="button" role="tab" id="wb-tab-task" aria-controls="wb-task" aria-selected="true" data-wb-tab="task">新建评测</button>
           <button type="button" role="tab" id="wb-tab-experiment" aria-controls="wb-experiment" aria-selected="false" data-wb-tab="experiment">实验对比</button>
@@ -160,10 +184,10 @@
         <div id="wb-task" class="wb-pane" role="tabpanel" aria-labelledby="wb-tab-task">
           <div class="wb-section-title"><div><h2>用固定场景验证这次修改</h2><p>选好场景后开始评测，结果会自动更新到下方报告。</p></div><span id="wb-access" class="wb-tag"></span></div>
           <form id="wb-task-form">
-            <div class="wb-fields"><label>评测套件<select id="wb-suite" required></select></label><label>验证方式<select id="wb-mode"></select></label><label>每个场景执行次数<select id="wb-repetitions"><option value="1">1 次 · 快速检查</option><option value="3">3 次 · 观察稳定性</option></select></label></div>
+            <div class="wb-fields"><label>评测套件<select id="wb-suite" required></select></label><label>验证方式<select id="wb-mode"></select></label><label>每个场景执行次数<select id="wb-repetitions"><option value="1">1 次 · 快速检查</option><option value="3">3 次 · 观察波动</option><option value="5">5 次 · 配对观察</option><option value="10">10 次 · 更多样本</option><option value="20">20 次 · 上限</option></select></label></div>
             <div class="wb-section-title wb-small-title"><b>选择要验证的场景</b><button type="button" id="wb-select-all" class="wb-secondary">全选 / 取消全选</button></div>
             <div id="wb-scenarios" class="wb-scenarios"></div>
-            <div id="wb-task-variant" class="wb-fields"></div>
+            <label class="advisory-toggle"><input id="wb-advisory-judge" type="checkbox">增加模型辅助评分（独立调用与费用，仅作参考）</label><div id="wb-task-variant" class="wb-fields"></div>
             <div class="wb-footer"><span id="wb-task-hint">真实调用使用隔离测试数据，下单操作仅模拟。</span><button type="submit" data-maintain class="wb-primary">开始评测</button></div>
           </form>
         </div>
@@ -181,9 +205,7 @@
           <div id="wb-failure-list" class="wb-failure-list"></div>
           <div class="wb-pagination"><button id="wb-failure-prev" type="button" class="wb-secondary">上一页</button><span id="wb-failure-page">第 1 页</span><button id="wb-failure-next" type="button" class="wb-secondary">下一页</button></div>
         </div>
-      </section>
-      <div class="wb-run-actions"><span id="wb-progress">请选择一份报告</span><div><button id="wb-cancel" type="button" class="wb-secondary" disabled>取消评测</button><button id="wb-baseline" type="button" class="wb-secondary" disabled>设为比较基线</button><button id="wb-export" type="button" class="wb-secondary" disabled>下载报告</button></div></div>
-      <div class="evaluation-notice"><svg class="icon"><use href="#icon-check"/></svg><span>离线评测 / 测试证据<span class="notice-divider">·</span>基于固定场景的验证结果，不代表线上准确率或采购收益。</span></div>
+      </section></details>
       <div class="quality-empty-shell" id="quality-empty-shell"><div class="empty-illustration" aria-hidden="true"><svg class="icon"><use href="#icon-check"/></svg><span></span><span></span></div><div id="quality-state" class="quality-state" data-state="loading" role="status">正在读取持久化评测报告…</div><a class="empty-action" id="quality-login-link" href="http://localhost:3000" target="_blank" rel="noopener" hidden>前往采购助手登录 <span>↗</span></a></div>
       <div id="quality-content" hidden>
         <section class="quality-summary" aria-label="运行摘要">

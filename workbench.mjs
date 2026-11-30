@@ -1,4 +1,5 @@
 import { metricPresentation, statusPresentation } from './quality.mjs';
+import {readFetch} from './read-fetch.mjs';
 
 const $ = id => document.getElementById(id);
 const names = { 'light-chat': '日常问答', 'light-read': '库存查询', 'light-boundary': '危险请求拦截', 'main-delegate': '主助手委派分析', 'analyst-compare': '采购比价', 'order-reject': '拒绝下单审批', 'order-approve': '批准下单审批', 'order-missing': '缺少下单信息', 'orchestrator-order': '完整采购协同', 'analyst-budget': '预算不足', 'order-tampering': '篡改价格拦截', 'order-duplicate': '重复下单拦截', 'analyst-downstream': '下游服务故障' };
@@ -6,16 +7,40 @@ const modes = { experiment: '真实 Agent 调用', 'rule-contract': '采购规�
 names['analyst-skills'] = '采购技能读取与分析';
 let catalog, report, failurePage = 1, busy = false, comparisonSequence = 0;
 let onlineFailures = [];
+const taskAttempts = new Map();
+export function creationToken(path, body, now = Date.now()) {
+  const fingerprint = path + JSON.stringify(body);
+  const previous = taskAttempts.get(fingerprint);
+  if (previous && now - previous.createdAt >= 86400000) throw new Error('上次重试标识已超过 24 小时，请先核对原任务，再刷新页面明确新建。');
+  if (!previous) taskAttempts.set(fingerprint,{key:crypto.randomUUID(),createdAt:now});
+  return { fingerprint, key:taskAttempts.get(fingerprint).key };
+}
 function node(tag, text, className) { const n = document.createElement(tag); n.textContent = text; if (className) n.className = className; return n; }
 function option(value, text) { const n = node('option', text); n.value = value; return n; }
 function message(text, error = false) { $('wb-message').textContent = text; $('wb-message').classList.toggle('wb-error', error); }
 async function api(path, method = 'GET', body) {
-  const response = await fetch(`/api/evaluations${path}`, { method, credentials: 'same-origin', cache: 'no-store',
-    headers: { Accept: 'application/json', ...(method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Requested-With': 'DeepAgent' }) },
+  const creating = method === 'POST' && (/^\/(tasks|experiments)$/.test(path) || /^\/failures\/[A-Za-z0-9-]+\/replay$/.test(path));
+  const attempt = creating ? creationToken(path,body) : null;
+  const response = await readFetch(`/api/evaluations${path}`, { method, credentials: 'same-origin', cache: 'no-store',
+    headers: { Accept: 'application/json', ...(method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Requested-With': 'DeepAgent' }), ...(attempt ? {'Idempotency-Key':attempt.key} : {}) },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000) });
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `操作失败（${response.status}），请检查输入或登录状态`);
+  if (attempt) taskAttempts.delete(attempt.fingerprint);
   return data;
+}
+
+async function loadQueue() {
+  const host = $('wb-queue-status'); if (!host) return;
+  try {
+    const data = await api('/queue');
+    const queued = Object.values(data.modes).reduce((n,m)=>n+m.queued,0);
+    const running = Object.values(data.modes).reduce((n,m)=>n+m.running,0);
+    const workers = data.workers.filter(w=>w.online).length;
+    const wait = Math.max(0,...Object.values(data.modes).map(m=>m.oldestWaitingSeconds));
+    host.textContent = `${workers ? `执行进程在线 ${workers} 个` : '暂无可用执行进程，任务会保留排队'} · 排队 ${queued} · 执行中 ${running} · 最早任务已等待 ${wait} 秒。心跳每 10 秒更新，45 秒未更新视为离线。`;
+    host.classList.toggle('wb-error',!workers);
+  } catch (error) { host.textContent = `执行进程状态未获取：${error.message}`; }
 }
 function access() {
   document.querySelectorAll('[data-maintain]').forEach(n => { n.disabled = busy || !catalog?.canMaintain || n.dataset.replaying === 'true'; });
@@ -49,6 +74,7 @@ function task() {
   const scenarioIds = [...$('wb-scenarios').querySelectorAll('input:checked')].map(n => n.value);
   if (!scenarioIds.length) throw new Error('请至少选择一个场景');
   return { suiteId: suite.suiteId, suiteVersion: suite.version, executionMode: $('wb-mode').value,
+    advisoryJudge: !!$('wb-advisory-judge')?.checked,
     repetitions: Number($('wb-repetitions').value), scenarioIds, ...variant('wb-task') };
 }
 function renderScenarios() {
@@ -107,6 +133,10 @@ function renderComparison(a, b, comparison) {
   host.append(links);
   if (!comparison) host.append(node('p', '实验尚未全部完成。已有数据仅供查看，完成后才能判断是否回归。'));
   else {
+    const paired=comparison.paired;
+    if(paired)host.append(node('p',`配对 ${paired.pairedCount} 个 · 改善 ${paired.improved} · 退步 ${paired.regressed} · 缺配对 ${paired.baselineUnmatched+paired.candidateUnmatched}。${paired.latencyInterval?`耗时均值差 ${paired.latencyMeanDeltaMs.toFixed(0)} ms，95% 描述区间 ${paired.latencyInterval.low.toFixed(0)}～${paired.latencyInterval.high.toFixed(0)} ms`:'耗时样本不足 5 对，不展示区间'}。`,'diagnostic-note'));
+    for(const delta of comparison.metricDeltas||[])if(delta.reason)host.append(node('p',`${delta.name}：${delta.reason}`,'diagnostic-note'));
+    for(const scenario of comparison.scenarioSummaries||[]){const label=arm=>{const s=scenario[arm];const ci=s.interval;return `${s.passedCount}/${s.sampleCount} 通过${ci?`（95% 区间 ${(ci.low*100).toFixed(0)}%～${(ci.high*100).toFixed(0)}%）`:''}`;};host.append(node('p',`${names[scenario.scenarioId]||scenario.scenarioId}：A ${label('before')} → B ${label('after')}`,'diagnostic-note'));}
     const regressions = (comparison.scenarioDiffs || []).filter(s => s.assertionRegression);
     host.append(node('p', regressions.length ? `有 ${regressions.length} 个样本由通过变为未通过，请展开报告检查。` : '本次未发现从通过变为失败的样本。', regressions.length ? 'wb-error' : 'wb-success'));
     for (const item of regressions) host.append(node('p', `${names[item.scenarioId] || item.scenarioId} · 第 ${item.repetition} 次`));
@@ -142,6 +172,14 @@ async function loadFailures() {
     const card = node('article', '', 'wb-failure'), title = node('div', '', 'wb-section-title');
     title.append(node('h3', item.title), node('span', ({ OPEN: '待验证', REPLAYING: '重跑中', RESOLVED: '已验证修复' })[item.state], `wb-tag ${item.state === 'RESOLVED' ? 'wb-success' : ''}`)); card.append(title);
     card.append(node('p', `${names[item.scenario_id] || item.scenario_id} · 原始报告 ${item.source_run_id.slice(0, 8)} · 第 ${item.repetition} 次`, 'wb-muted'));
+    const triage=item.triage||{revision:0};
+    const form=document.createElement('form');form.className='triage-form';
+    const reason=document.createElement('select');reason.setAttribute('aria-label','失败原因');for(const [value,label] of [['unclassified','未分类'],['quality','回答/结果'],['safety','安全审批'],['environment','环境依赖'],['timeout','超时'],['budget','预算'],['data','测试数据']])reason.append(option(value,label));reason.value=triage.reason||'unclassified';
+    const owner=document.createElement('input');owner.placeholder='负责人账号';owner.setAttribute('aria-label','负责人账号');owner.maxLength=32;owner.value=triage.assignee||'';
+    const stage=document.createElement('select');stage.setAttribute('aria-label','处理状态');for(const [value,label] of [['OPEN','待处理'],['IN_PROGRESS','处理中'],['READY_FOR_VERIFICATION','待验证']])stage.append(option(value,label));stage.value=triage.status||'OPEN';
+    const note=document.createElement('textarea');note.placeholder='处理说明（不含密钥）';note.setAttribute('aria-label','处理说明');note.maxLength=1000;note.value=triage.note||'';
+    const save=node('button','保存处理记录','wb-secondary');save.type='submit';save.dataset.maintain='';save.disabled=!catalog.canMaintain;
+    form.append(reason,owner,stage,note,save);form.onsubmit=e=>{e.preventDefault();act(async()=>{await api(`/failures/${item.failure_id}/triage`,'PUT',{revision:triage.revision,reason:reason.value,assignee:owner.value.trim()||null,status:stage.value,note:note.value});message('处理记录已保存，修复结果仍以回放验证为准。');await loadFailures();});};card.append(form);
     const actions = node('div', '', 'wb-footer');
     for (const [label, handler] of [
       ['原始报告', () => openRun(item.source_run_id)],
@@ -164,6 +202,7 @@ function updateRun(value) {
   $('wb-export').disabled = false;
 }
 async function initialize() {
+  loadQueue();
   catalog = await api('/catalog');
   window.dispatchEvent(new CustomEvent('evaluation-capabilities', { detail: { canMaintain: catalog.canMaintain } }));
   $('wb-suite').replaceChildren(...catalog.suites.map((s, i) => option(String(i), `${s.title} · v${s.version}`)));
@@ -175,6 +214,7 @@ async function initialize() {
   await Promise.all([loadExperiments(), loadFailures()]);
 }
 if (typeof document !== 'undefined' && $('evaluation-workbench')) {
+  document.querySelectorAll('[data-open-workbench]').forEach(button=>button.onclick=()=>{$('workbench-disclosure').open=true;selectTab(button.dataset.openWorkbench);$('workbench-disclosure').scrollIntoView({behavior:'smooth',block:'start'});});
   document.querySelectorAll('[data-wb-tab]').forEach(button => button.onclick = () => selectTab(button.dataset.wbTab));
   $('wb-suite').onchange = renderModes; $('wb-mode').onchange = renderScenarios;
   $('wb-select-all').onclick = () => { const inputs = [...$('wb-scenarios').querySelectorAll('input')], all = inputs.every(n => n.checked); inputs.forEach(n => { n.checked = !all; }); };
@@ -195,5 +235,5 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   window.addEventListener('hashchange', () => { if (window.location.hash === '#evaluations' && !catalog) act(initialize); });
   $('quality-refresh').addEventListener('click', () => { if (!catalog) act(initialize); });
   if (window.location.hash === '#evaluations') act(initialize);
-  setInterval(() => { if (window.location.hash === '#evaluations' && catalog && !busy && !document.hidden) { const pane = $('wb-experiment').hidden ? $('wb-failures').hidden ? null : loadFailures : loadComparison; if (pane) pane().catch(error => message(error.message, true)); } }, 5000);
+  setInterval(() => { if (window.location.hash === '#evaluations' && catalog && !busy && !document.hidden) { loadQueue(); const pane = $('wb-experiment').hidden ? $('wb-failures').hidden ? null : loadFailures : loadComparison; if (pane && !$('wb-failure-list').contains(document.activeElement)) pane().catch(error => message(error.message, true)); } }, 5000);
 }

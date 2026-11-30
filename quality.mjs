@@ -1,3 +1,5 @@
+import {renderConclusion} from './conclusions.mjs';
+import {readFetch} from './read-fetch.mjs';
 const QUALITY_API = '/api/evaluations';
 const telemetryState = { prometheus: null, tempo: null };
 let canMaintainEvaluation = false;
@@ -5,6 +7,11 @@ let canMaintainEvaluation = false;
 export function metricPresentation(metric) {
   const denominator = Number(metric?.denominator || 0);
   const value = metric?.value;
+  if(metric?.accounting?.accountingVersion==='invocation-v2'&&['estimated_model_cost','advisory_review_cost'].includes(metric.name)) {
+    const a=metric.accounting;const costs=Object.entries(a.knownCosts||{}).map(([currency,value])=>`${value.toFixed(6)} ${currency}`).join(' / ');
+    return {value:a.costState==='not-applicable'?'未调用模型':a.costState==='complete'?`${a.estimatedCost.toFixed(6)} ${a.currency}`:costs?`${costs}（已知小计）`:'费用未知',
+      detail:`${a.costState==='complete'?'完整估算':'缺数据或跨币种不能汇总'} · 用量 ${a.usageCalls}/${a.modelCalls} 次 · ${a.accountingScopes?.join(',')||'范围未知'}`,state:a.costState==='complete'?'measured':'not-available'};
+  }
   if (metric?.status === 'NOT_AVAILABLE') return { value: metric.name === 'estimated_model_cost' ? '未配置单价或用量' : '未采集', detail: `有效样本 0 · 排除 ${metric.excluded || 0}`, state: 'not-available' };
   if (denominator === 0 || value == null) {
     return { value: '不适用', detail: `分母 0 · 排除 ${metric?.excluded || 0}`, state: 'not-applicable' };
@@ -105,7 +112,7 @@ function textNode(tag, value, className) {
 }
 
 async function api(path) {
-  const response = await fetch(`${QUALITY_API}${path}`, {
+  const response = await readFetch(`${QUALITY_API}${path}`, {
     credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) {
@@ -131,6 +138,8 @@ function showState(name, message = '', loginRequired = false) {
 }
 
 function showLoadError(error) {
+  const conclusion=element('evaluation-conclusion');if(conclusion)conclusion.textContent='报告未加载，暂不能给出评测结论。';
+  element('evaluation-recent')?.replaceChildren();
   if ([401, 403].includes(error.status)) {
     const access = accessPresentation(error.status);
     showState('unauthorized', access.message, access.loginRequired);
@@ -144,6 +153,7 @@ const metricLabels = {
   scenario_completion_rate: '场景完成率', latency_ms: '执行耗时',
   deterministic_repeatability: '确定性复现率', latency_distribution: '执行耗时分布',
   token_usage: 'Token 用量', estimated_model_cost: '模型成本估算',
+  advisory_review_cost:'辅助评分费用（独立）',
 };
 
 function renderRunHeader(report, baseline) {
@@ -195,10 +205,11 @@ function traceUrl(traceId) {
   return `http://localhost:3001/explore?left=${left}`;
 }
 
-function renderScenarios(cases) {
+function renderScenarios(cases,report={}) {
   const host = element('quality-scenarios'); clear(host);
-  (cases || []).forEach((item) => {
+  [...(cases || [])].sort((a,b)=>Number(a.status==='PASSED')-Number(b.status==='PASSED')).forEach((item) => {
     const details = document.createElement('details'); details.className = 'quality-scenario';
+    details.dataset.caseKey=`${item.scenarioId}:${item.repetition||1}`;
     const summary = document.createElement('summary');
     summary.append(
       textNode('span', item.scenarioId || '未命名场景'),
@@ -208,6 +219,17 @@ function renderScenarios(cases) {
     details.append(summary);
     const assertions = textNode('p', `断言：${(item.assertions || []).filter((a) => a.status === 'PASSED').length}/${(item.assertions || []).length} 通过`);
     details.append(assertions);
+    const quality=item.result?.businessQuality;
+    if(quality){details.append(textNode('h4','业务回答检查（辅助）'));details.append(textNode('p',quality.status==='NOT_APPLICABLE'?'本场景没有可直接检查的业务依据':`${quality.passed}/${quality.total} 项满足`));for(const check of quality.checks||[])details.append(textNode('p',`${check.passed?'✓':'待核对'} ${check.name}：${check.evidence}`));}
+    const judge=item.result?.advisoryReview;
+    if(judge){details.append(textNode('h4','模型辅助评分'));details.append(textNode('p',judge.status==='AVAILABLE'?`事实依据 ${judge.rubric.groundedness}/5 · 条件完整 ${judge.rubric.completeness}/5 · 表达 ${judge.rubric.clarity}/5：${judge.rubric.note}`:`评分不可用：${judge.errorType||'未采集'}；原评测结果不受影响`));}
+    const review=report.reviews?.[`${item.scenarioId}:${item.repetition||1}`]||{revision:0};
+    const form=document.createElement('form');form.className='case-review-form';const select=document.createElement('select');select.setAttribute('aria-label','人工复核结论');
+    for(const [value,label] of [['UNCERTAIN','待人工判断'],['ACCEPTABLE','回答可接受'],['NEEDS_WORK','需要改进']]){const option=document.createElement('option');option.value=value;option.textContent=label;select.append(option);}select.value=review.verdict||'UNCERTAIN';
+    const note=document.createElement('textarea');note.maxLength=1000;note.placeholder='人工复核依据（不改变原断言）';note.value=review.note||'';note.setAttribute('aria-label','人工复核依据');
+    const save=textNode('button','保存人工复核','wb-secondary');save.type='submit';save.dataset.maintain='';save.disabled=!canMaintainEvaluation;
+    const status=textNode('p',review.updatedBy?`上次复核：${review.updatedBy}`:'尚未人工复核','diagnostic-note');
+    form.append(textNode('h4','人工复核'),select,note,save,status);form.onsubmit=async e=>{e.preventDefault();save.disabled=true;try{const response=await fetch(`/api/evaluations/runs/${encodeURIComponent(report.runId)}/cases/${encodeURIComponent(item.scenarioId)}/${item.repetition||1}/review`,{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Requested-With':'DeepAgent'},body:JSON.stringify({revision:review.revision,verdict:select.value,note:note.value})});const data=await response.json();if(!response.ok)throw new Error(data.detail||'保存失败');Object.assign(review,data);status.textContent='人工复核已保存，原评测结果保持不变';}catch(error){status.textContent=error.message;}finally{save.disabled=!canMaintainEvaluation;}};details.append(form);
     const evidence = textNode('pre', JSON.stringify({ input: item.input, result: item.result, assertions: item.assertions, diagnostic: item.diagnostic }, null, 2), 'wb-evidence');
     details.append(evidence);
     if (['FAILED', 'TIMED_OUT', 'SETUP_ERROR', 'DEPENDENCY_ERROR'].includes(item.status)) {
@@ -306,7 +328,8 @@ async function loadReport(runId, quiet = false) {
     }
     if (sequence !== reportSequence) return;
     renderRunHeader(report, baseline); renderMetrics(report.metrics); renderRegressions(comparison);
-    renderScenarios(report.cases); showState('ready');
+    renderConclusion(element('evaluation-conclusion'),report,comparison);
+    renderScenarios(report.cases,report); showState('ready');
     window.dispatchEvent(new CustomEvent('evaluation-report', { detail: report }));
     if (['QUEUED', 'RUNNING'].includes(report.status)) reportTimer = setTimeout(() => {
       if (window.location.hash === '#evaluations' && element('quality-run-select').value === runId) loadReport(runId, true);
@@ -320,6 +343,7 @@ async function loadRuns(preferred) {
   showState('loading', '正在读取评测运行…');
   try {
     const payload = await api('/runs?size=50');
+    const recent=element('evaluation-recent');if(recent){recent.replaceChildren();for(const run of (payload.items||[]).slice(0,6)){const button=textNode('button',`${statusPresentation(run.status).label} · ${modeLabel(run.executionMode)} · ${run.variant?.modelId||'固定规则'} · ${String(run.createdAt||'').replace('T',' ').slice(0,16)}`,'recent-run');button.onclick=()=>{select.value=run.runId;loadReport(run.runId);};recent.append(button);}}
     const viewState = qualityState({ runCount: payload.items?.length || 0 });
     if (viewState === 'empty') { showState('empty', '还没有评测运行。请先执行默认套件并发布基线。'); return; }
     const select = element('quality-run-select'), previous = preferred || select.value; clear(select);
