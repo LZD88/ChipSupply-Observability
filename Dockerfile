@@ -6,4 +6,8 @@ COPY app.js /usr/share/nginx/html/app.js
 COPY quality.mjs /usr/share/nginx/html/quality.mjs
 COPY workbench.mjs /usr/share/nginx/html/workbench.mjs
 COPY releases.mjs /usr/share/nginx/html/releases.mjs
+COPY diagnostics.mjs /usr/share/nginx/html/diagnostics.mjs
+COPY investigation.mjs /usr/share/nginx/html/investigation.mjs
+COPY conclusions.mjs /usr/share/nginx/html/conclusions.mjs
+COPY read-fetch.mjs /usr/share/nginx/html/read-fetch.mjs
 EXPOSE 80
