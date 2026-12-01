@@ -15,6 +15,13 @@ from alerts import AlertSampler, default_path
 
 ROOT = Path(__file__).resolve().parent
 
+def assistant_url():
+    value = os.getenv('ASSISTANT_URL', 'http://localhost:' + os.getenv('FRONTEND_PORT', '3000'))
+    parsed = urlsplit(value)
+    if parsed.scheme not in {'http','https'} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in {'','/'}:
+        raise ValueError('ASSISTANT_URL must be an HTTP(S) origin without credentials')
+    return value.rstrip('/')
+
 class DashboardServer(ThreadingHTTPServer):
     # A page starts several independent metric/report requests together.
     request_queue_size = 64
@@ -62,6 +69,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/healthz":
             self._reply(200, b"ok\n", "text/plain; charset=utf-8", head_only=head_only)
+            return
+        if path == '/telemetry/links':
+            self._reply(200,json.dumps({'assistantUrl':assistant_url()}).encode(),'application/json',head_only=head_only,no_store=True)
             return
         if path == '/telemetry/alerts':
             sampler=getattr(self.server,'alert_sampler',None)
