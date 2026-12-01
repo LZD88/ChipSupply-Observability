@@ -10,7 +10,7 @@ export function bootReleaseView() {
   const view = document.getElementById('releases-view'); if (!view) return;
   let generation = 0;
   async function load() {
-    if (window.location.hash !== '#releases') return;
+    if (window.location.hash.split('?')[0] !== '#releases') return;
     const current = ++generation;
     const status = document.getElementById('release-status'); status.replaceChildren(node('p', '正在读取持久化发布记录…'));
     try {

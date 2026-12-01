@@ -16,3 +16,4 @@ COPY preparation.mjs /usr/share/nginx/html/preparation.mjs
 COPY alerts.mjs /usr/share/nginx/html/alerts.mjs
 COPY quality-loop.mjs /usr/share/nginx/html/quality-loop.mjs
 EXPOSE 80
+COPY navigation.mjs /usr/share/nginx/html/navigation.mjs

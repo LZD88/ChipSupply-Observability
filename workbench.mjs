@@ -232,8 +232,8 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   $('wb-export').onclick = () => { const link = document.createElement('a'); link.href = `/api/evaluations/runs/${report.runId}/export`; link.download = `evaluation-${report.runId}.json`; link.click(); };
   window.addEventListener('evaluation-report', event => updateRun(event.detail));
   window.addEventListener('evaluation-capture', event => act(async () => { const { runId, scenarioId, repetition } = event.detail; await api('/failures', 'POST', { runId, scenarioId, repetition, title: `${names[scenarioId] || scenarioId} · 回归检查` }); message('已保存失败案例，可在“失败案例”中修复后重跑。'); await loadFailures(); selectTab('failures'); }));
-  window.addEventListener('hashchange', () => { if (window.location.hash === '#evaluations' && !catalog) act(initialize); });
+  window.addEventListener('hashchange', () => { if (window.location.hash.split('?')[0] === '#evaluations' && !catalog) act(initialize); });
   $('quality-refresh').addEventListener('click', () => { if (!catalog) act(initialize); });
-  if (window.location.hash === '#evaluations') act(initialize);
-  setInterval(() => { if (window.location.hash === '#evaluations' && catalog && !busy && !document.hidden) { loadQueue(); const pane = $('wb-experiment').hidden ? $('wb-failures').hidden ? null : loadFailures : loadComparison; if (pane && !$('wb-failure-list').contains(document.activeElement)) pane().catch(error => message(error.message, true)); } }, 5000);
+  if (window.location.hash.split('?')[0] === '#evaluations') act(initialize);
+  setInterval(() => { if (window.location.hash.split('?')[0] === '#evaluations' && catalog && !busy && !document.hidden) { loadQueue(); const pane = $('wb-experiment').hidden ? $('wb-failures').hidden ? null : loadFailures : loadComparison; if (pane && !$('wb-failure-list').contains(document.activeElement)) pane().catch(error => message(error.message, true)); } }, 5000);
 }

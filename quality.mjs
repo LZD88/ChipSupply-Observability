@@ -1,5 +1,7 @@
 import {renderConclusion} from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
+import {dashboardLocation} from './navigation.mjs';
+import {latestRefresh} from './refresh.mjs';
 const QUALITY_API = '/api/evaluations';
 const telemetryState = { prometheus: null, tempo: null };
 let canMaintainEvaluation = false;
@@ -111,9 +113,9 @@ function textNode(tag, value, className) {
   return node;
 }
 
-async function api(path) {
+async function api(path, signal) {
   const response = await readFetch(`${QUALITY_API}${path}`, {
-    credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000),
+    credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
   });
   if (!response.ok) {
     const error = new Error(`评测 API HTTP ${response.status}`);
@@ -133,7 +135,8 @@ function showState(name, message = '', loginRequired = false) {
   const loginLink = element('quality-login-link');
   if (loginLink) loginLink.hidden = !loginRequired;
   element('quality-refresh').disabled = name === 'loading';
-  element('quality-run-select').disabled = name !== 'ready';
+  // Keep populated choices usable while another report/list is loading.
+  element('quality-run-select').disabled = !['ready','loading'].includes(name) || !element('quality-run-select').options.length;
   element('quality-content').hidden = name !== 'ready';
 }
 
@@ -309,67 +312,91 @@ async function probeTelemetry() {
   updateTelemetry({ prometheus, tempo });
 }
 
-let reportTimer, reportSequence = 0;
-async function loadReport(runId, quiet = false) {
-  clearTimeout(reportTimer);
-  const sequence = ++reportSequence;
-  if (!quiet) showState('loading', '正在读取持久化评测报告…');
-  try {
-    const report = await api(`/runs/${encodeURIComponent(runId)}`);
-    if (sequence !== reportSequence) return;
-    let baseline = null; let comparison = null;
+// These are the production API orchestration paths, also exercised with delayed
+// transports in Node. Every publication (including errors/timers) owns a domain.
+export function createQualityReads({request=api, active=()=>true, state=()=>{}, error=()=>{},
+  list=()=>{}, report=()=>{}, selection=()=>{}, schedule=setTimeout, unschedule=clearTimeout}={}) {
+  let selected='', selectionGeneration=0, timer;
+  const stopTimer=()=>{unschedule(timer);timer=undefined;};
+  const reports=latestRefresh(async({signal,current},runId,quiet)=>{
+    stopTimer();
+    const valid=()=>current()&&active()&&selected===runId;
+    if(!valid())return;
+    if(!quiet)state('loading','正在读取持久化评测报告…');
     try {
-      baseline = await api(`/baselines/${encodeURIComponent(report.suiteId)}/${encodeURIComponent(report.executionMode)}`);
-      if (report.status === 'COMPLETED' && baseline.runId !== report.runId) {
-        comparison = await api(`/comparisons?candidateRunId=${encodeURIComponent(report.runId)}&baselineRunId=${encodeURIComponent(baseline.runId)}`);
-      }
-    } catch (error) {
-      if (![404, 409, 422].includes(error.status)) throw error;
-    }
-    if (sequence !== reportSequence) return;
-    renderRunHeader(report, baseline); renderMetrics(report.metrics); renderRegressions(comparison);
-    renderConclusion(element('evaluation-conclusion'),report,comparison);
-    renderScenarios(report.cases,report); showState('ready');
-    window.dispatchEvent(new CustomEvent('evaluation-report', { detail: report }));
-    if (['QUEUED', 'RUNNING'].includes(report.status)) reportTimer = setTimeout(() => {
-      if (window.location.hash === '#evaluations' && element('quality-run-select').value === runId) loadReport(runId, true);
-    }, 3000);
-  } catch (error) {
-    showLoadError(error);
-  }
+      const value=await request(`/runs/${encodeURIComponent(runId)}`,signal);
+      if(!valid())return;
+      let baseline=null,comparison=null;
+      try {
+        baseline=await request(`/baselines/${encodeURIComponent(value.suiteId)}/${encodeURIComponent(value.executionMode)}`,signal);
+        if(!valid())return;
+        if(value.status==='COMPLETED'&&baseline.runId!==value.runId)comparison=await request(`/comparisons?candidateRunId=${encodeURIComponent(value.runId)}&baselineRunId=${encodeURIComponent(baseline.runId)}`,signal);
+      } catch(failure) {if(!valid())return;if(![404,409,422].includes(failure.status))throw failure;}
+      if(!valid())return;
+      report(value,baseline,comparison);state('ready');
+      if(['QUEUED','RUNNING'].includes(value.status))timer=schedule(()=>{if(valid())reports.run(runId,true);},3000);
+    } catch(failure) {if(valid())error(failure);}
+  });
+  const choose=(runId)=>{selected=runId||'';++selectionGeneration;reports.cancel();stopTimer();selection(selected);};
+  const lists=latestRefresh(async({signal,current})=>{
+    const generation=selectionGeneration;
+    const valid=()=>current()&&active();
+    if(!valid())return;
+    state('loading','正在读取评测运行…');
+    try {
+      const payload=await request('/runs?size=50',signal);
+      if(!valid())return;
+      const items=payload.items||[];
+      const autoSelected=!selected&&items.length>0;
+      if(autoSelected)choose(items.find(item=>item.status==='COMPLETED')?.runId||items[0].runId);
+      list(payload,selected);
+      // A selection made while the list was loading already owns its report.
+      if(generation!==selectionGeneration&&!autoSelected)return;
+      if(!selected){state('empty','还没有评测运行。请先执行默认套件并发布基线。');return;}
+      await reports.run(selected,false);
+    } catch(failure) {if(valid()&&generation===selectionGeneration)error(failure);}
+  });
+  return {
+    get selected(){return selected;},
+    loadRuns(preferred){if(preferred)choose(preferred);return lists.run();},
+    select(runId){choose(runId);return reports.run(selected,false);},
+    cancel(){lists.cancel();reports.cancel();stopTimer();},
+  };
 }
 
-async function loadRuns(preferred) {
-  showState('loading', '正在读取评测运行…');
-  try {
-    const payload = await api('/runs?size=50');
-    const recent=element('evaluation-recent');if(recent){recent.replaceChildren();for(const run of (payload.items||[]).slice(0,6)){const button=textNode('button',`${statusPresentation(run.status).label} · ${modeLabel(run.executionMode)} · ${run.variant?.modelId||'固定规则'} · ${String(run.createdAt||'').replace('T',' ').slice(0,16)}`,'recent-run');button.onclick=()=>{select.value=run.runId;loadReport(run.runId);};recent.append(button);}}
-    const viewState = qualityState({ runCount: payload.items?.length || 0 });
-    if (viewState === 'empty') { showState('empty', '还没有评测运行。请先执行默认套件并发布基线。'); return; }
-    const select = element('quality-run-select'), previous = preferred || select.value; clear(select);
-    payload.items.forEach((run) => {
-      const option = document.createElement('option'); option.value = run.runId;
-      option.textContent = `${modeLabel(run.executionMode)}${run.variant?.modelId && ['experiment', 'prompt-candidate'].includes(run.executionMode) ? ' · ' + run.variant.modelId : ''} · ${statusPresentation(run.status).label} · ${run.runId.slice(0, 8)}`;
-      select.append(option);
-    });
-    if (previous && ![...select.options].some(o => o.value === previous) && preferred) {
-      const option = document.createElement('option'); option.value = preferred; option.textContent = `报告 ${preferred.slice(0, 8)}`; select.append(option);
-    }
-    if ([...select.options].some(o => o.value === previous)) select.value = previous;
-    else if (!preferred) select.value = payload.items.find(run => run.status === 'COMPLETED')?.runId || select.value;
-    await loadReport(select.value);
-  } catch (error) {
-    showLoadError(error);
+let qualityReads;
+function renderRuns(payload, selected) {
+  const select=element('quality-run-select');clear(select);
+  const recent=element('evaluation-recent');recent?.replaceChildren();
+  for(const run of payload.items||[]) {
+    const option=textNode('option',`${modeLabel(run.executionMode)}${run.variant?.modelId&&['experiment','prompt-candidate'].includes(run.executionMode)?' · '+run.variant.modelId:''} · ${statusPresentation(run.status).label} · ${run.runId.slice(0,8)}`);
+    option.value=run.runId;select.append(option);
+  }
+  if(selected&&![...select.options].some(option=>option.value===selected)){const option=textNode('option',`报告 ${selected.slice(0,8)}`);option.value=selected;select.append(option);}
+  select.value=selected;
+  for(const run of (payload.items||[]).slice(0,6)) {
+    const button=textNode('button',`${statusPresentation(run.status).label} · ${modeLabel(run.executionMode)} · ${run.variant?.modelId||'固定规则'} · ${String(run.createdAt||'').replace('T',' ').slice(0,16)}`,'recent-run');
+    button.onclick=()=>qualityReads.select(run.runId);recent?.append(button);
   }
 }
+const loadRuns=preferred=>qualityReads.loadRuns(preferred);
 
 export function bootQualityView() {
   const qualityView = element('quality-view');
   if (!qualityView) return;
+  qualityReads=createQualityReads({active:()=>!document.hidden&&!qualityView.hidden,
+    state:showState,error:showLoadError,list:renderRuns,
+    selection:runId=>{element('quality-run-select').value=runId;window.dispatchEvent(new CustomEvent('evaluation-selection',{detail:{runId}}));},
+    report:(report,baseline,comparison)=>{
+      renderRunHeader(report,baseline);renderMetrics(report.metrics);renderRegressions(comparison);
+      renderConclusion(element('evaluation-conclusion'),report,comparison);renderScenarios(report.cases,report);
+      window.dispatchEvent(new CustomEvent('evaluation-report',{detail:report}));
+    }});
   element('quality-login-link').href = assistantLoginUrl(window.location.href);
   const selectView = () => {
-    const quality = window.location.hash === '#evaluations';
-    const releases = window.location.hash === '#releases';
+    const {view, runId} = dashboardLocation(window.location.hash);
+    const quality = view === '#evaluations';
+    const releases = view === '#releases';
     element('live-view').hidden = quality || releases; qualityView.hidden = !quality;
     element('releases-view').hidden = !releases;
     element('page-location').textContent = releases ? '提示词发布观测' : quality ? '评测中心' : 'Agent观测中心';
@@ -379,17 +406,18 @@ export function bootQualityView() {
       button.classList.toggle('active', active);
       if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
     }
-    if (quality) { loadRuns(); probeTelemetry(); }
-    else window.dispatchEvent(new Event('resize'));
+    if (quality) { loadRuns(runId); probeTelemetry(); }
+    else {qualityReads.cancel();window.dispatchEvent(new Event('resize'));}
   };
   element('show-live').addEventListener('click', () => { window.location.hash = 'overview'; });
   element('show-quality').addEventListener('click', () => { window.location.hash = 'evaluations'; });
   window.addEventListener('hashchange', selectView);
   element('quality-refresh').addEventListener('click', () => { loadRuns(); probeTelemetry(); });
-  element('quality-run-select').addEventListener('change', (event) => loadReport(event.target.value));
+  element('quality-run-select').addEventListener('change', (event) => qualityReads.select(event.target.value));
   window.addEventListener('evaluation-open-run', event => loadRuns(event.detail.runId));
   window.addEventListener('evaluation-capabilities', event => { canMaintainEvaluation = event.detail.canMaintain; document.querySelectorAll('.quality-scenario [data-maintain]').forEach(n => { n.disabled = !canMaintainEvaluation; }); });
   window.addEventListener('live-telemetry-status', (event) => updateTelemetry(event.detail));
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)qualityReads.cancel();else if(!qualityView.hidden)loadRuns();});
   updateTelemetry({ prometheus: null, tempo: null });
   probeTelemetry();
   selectView();
