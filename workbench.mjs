@@ -74,7 +74,7 @@ function task() {
   const scenarioIds = [...$('wb-scenarios').querySelectorAll('input:checked')].map(n => n.value);
   if (!scenarioIds.length) throw new Error('请至少选择一个场景');
   return { suiteId: suite.suiteId, suiteVersion: suite.version, executionMode: $('wb-mode').value,
-    advisoryJudge: !!$('wb-advisory-judge')?.checked,
+    advisoryJudge: !!$('wb-advisory-judge')?.checked, evaluationPurpose: $('wb-purpose')?.value||'regression',
     repetitions: Number($('wb-repetitions').value), scenarioIds, ...variant('wb-task') };
 }
 function renderScenarios() {

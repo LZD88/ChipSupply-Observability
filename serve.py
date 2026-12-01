@@ -28,6 +28,10 @@ def diagnostic_read_path(path):
     return bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
 
 
+def feedback_evidence_path(path):
+    return bool(re.fullmatch(r'/api/feedback/requests/[a-f0-9-]{36}/evidence',path))
+
+
 class DashboardHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, prometheus_url, agent_api_url="http://127.0.0.1:8090",
                  tempo_url="http://127.0.0.1:3200", langfuse_url=None, **kwargs):
@@ -86,7 +90,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if path == "/api/evaluations" or path.startswith("/api/evaluations/"):
             self._proxy_quality(head_only=head_only)
             return
-        if release_read_path(path) or diagnostic_read_path(path):
+        if release_read_path(path) or diagnostic_read_path(path) or feedback_evidence_path(path):
             self._proxy_quality(head_only=head_only)
             return
         if path.startswith("/api/"):
@@ -170,8 +174,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        allowed = ((self.command == "POST" and re.fullmatch(r"/api/evaluations/(?:tasks|experiments|failures|online-failures/capture|runs/[A-Za-z0-9-]{1,36}/cancel|failures/[A-Za-z0-9-]{1,36}/replay)", path))
-                   or (self.command == "PUT" and (path == "/api/evaluations/baselines" or re.fullmatch(r"/api/evaluations/(?:failures/[A-Za-z0-9-]{1,36}/triage|runs/[A-Za-z0-9-]{1,36}/cases/[A-Za-z0-9_-]{1,64}/[0-9]{1,2}/review)",path))))
+        allowed = ((self.command == "POST" and re.fullmatch(r"/api/evaluations/(?:tasks|experiments|failures|online-failures/capture|runs/[A-Za-z0-9-]{1,36}/cancel|failures/[A-Za-z0-9-]{1,36}/replay|feedback/[a-f0-9-]{36}/import)", path))
+                   or (self.command == "PUT" and (path == "/api/evaluations/baselines" or re.fullmatch(r"/api/evaluations/(?:failures/[A-Za-z0-9-]{1,36}/triage|runs/[A-Za-z0-9-]{1,36}/cases/[A-Za-z0-9_-]{1,64}/[0-9]{1,2}/review|feedback/[a-f0-9-]{36}/review|governance/[a-z0-9][a-z0-9_-]{1,63}/[0-9]{1,6})",path))))
         if allowed:
             try:
                 length = int(self.headers.get("Content-Length", "0"))

@@ -12,6 +12,7 @@
   <script type="module" src="/releases.mjs"></script>
   <script type="module" src="/diagnostics.mjs"></script>
   <script type="module" src="/alerts.mjs"></script>
+  <script type="module" src="/quality-loop.mjs"></script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳至主要内容</a>
@@ -186,7 +187,7 @@
         <div id="wb-task" class="wb-pane" role="tabpanel" aria-labelledby="wb-tab-task">
           <div class="wb-section-title"><div><h2>用固定场景验证这次修改</h2><p>选好场景后开始评测，结果会自动更新到下方报告。</p></div><span id="wb-access" class="wb-tag"></span></div>
           <form id="wb-task-form">
-            <div class="wb-fields"><label>评测套件<select id="wb-suite" required></select></label><label>验证方式<select id="wb-mode"></select></label><label>每个场景执行次数<select id="wb-repetitions"><option value="1">1 次 · 快速检查</option><option value="3">3 次 · 观察波动</option><option value="5">5 次 · 配对观察</option><option value="10">10 次 · 更多样本</option><option value="20">20 次 · 上限</option></select></label></div>
+            <div class="wb-fields"><label>评测套件<select id="wb-suite" required></select></label><label>本次用途<select id="wb-purpose"><option value="regression">回归检查</option><option value="acceptance">验收</option></select></label><label>验证方式<select id="wb-mode"></select></label><label>每个场景执行次数<select id="wb-repetitions"><option value="1">1 次 · 快速检查</option><option value="3">3 次 · 观察波动</option><option value="5">5 次 · 配对观察</option><option value="10">10 次 · 更多样本</option><option value="20">20 次 · 上限</option></select></label></div>
             <div class="wb-section-title wb-small-title"><b>选择要验证的场景</b><button type="button" id="wb-select-all" class="wb-secondary">全选 / 取消全选</button></div>
             <div id="wb-scenarios" class="wb-scenarios"></div>
             <label class="advisory-toggle"><input id="wb-advisory-judge" type="checkbox">增加模型辅助评分（独立调用与费用，仅作参考）</label><div id="wb-task-variant" class="wb-fields"></div>
@@ -208,6 +209,7 @@
           <div class="wb-pagination"><button id="wb-failure-prev" type="button" class="wb-secondary">上一页</button><span id="wb-failure-page">第 1 页</span><button id="wb-failure-next" type="button" class="wb-secondary">下一页</button></div>
         </div>
       </section></details>
+      <details id="quality-loop" class="panel quality-loop"><summary>用户反馈、评测集与评分校准</summary><div class="panel-head"><p id="quality-loop-status" role="status">展开后读取；审核和套件管理需要维护权限。</p><button id="quality-loop-refresh" class="wb-secondary" type="button">刷新</button></div><section><h2>待审核的用户反馈</h2><div id="quality-feedback-list"></div><div class="diagnostic-pagination"><button id="quality-feedback-prev" class="wb-secondary" type="button">上一页</button><span id="quality-feedback-page"></span><button id="quality-feedback-next" class="wb-secondary" type="button">下一页</button></div></section><section><h2>评测集管理</h2><div id="quality-suite-list"></div></section><section><h2>人工与模型评分分歧</h2><div id="quality-calibration"></div></section></details>
       <div class="quality-empty-shell" id="quality-empty-shell"><div class="empty-illustration" aria-hidden="true"><svg class="icon"><use href="#icon-check"/></svg><span></span><span></span></div><div id="quality-state" class="quality-state" data-state="loading" role="status">正在读取持久化评测报告…</div><a class="empty-action" id="quality-login-link" href="http://localhost:3000" target="_blank" rel="noopener" hidden>前往采购助手登录 <span>↗</span></a></div>
       <div id="quality-content" hidden>
         <section class="quality-summary" aria-label="运行摘要">
