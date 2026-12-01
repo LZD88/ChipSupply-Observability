@@ -43,7 +43,7 @@ jobs:
           curl -fsSL "$origin/$archive" -o "$RUNNER_TEMP/$archive"
           curl -fsSL "$origin/sha256sums.txt" -o "$RUNNER_TEMP/prometheus-sha256sums.txt"
           cd "$RUNNER_TEMP"
-          rg "  $archive\$" prometheus-sha256sums.txt | sha256sum --check
+          awk -v name="$archive" '$2 == name || $2 == "*" name { print }' prometheus-sha256sums.txt | sha256sum --check
           tar -xzf "$archive"
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/prometheus-2.55.1.linux-amd64/promtool" check rules ops/prometheus/quality-alerts.yml
