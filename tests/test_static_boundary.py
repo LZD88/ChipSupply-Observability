@@ -97,16 +97,22 @@ class StaticBoundaryTests(unittest.TestCase):
                 junction.rmdir()  # Remove the link itself, never its outside target.
         # Also cover the attribute check on a file, independently of POSIX mode.
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / 'app.js'
+            # public_asset resolves its root, expanding Windows 8.3 aliases.
+            target = Path(directory).resolve() / 'app.js'
             target.write_text('normal')
             class Reparse:
                 st_mode = stat.S_IFREG
                 st_file_attributes = 0x400
             original = Path.lstat
+            injected = []
             def lstat(path, *args, **kwargs):
-                return Reparse() if path == target else original(path, *args, **kwargs)
+                if path == target:
+                    injected.append(path)
+                    return Reparse()
+                return original(path, *args, **kwargs)
             with patch.object(Path, 'lstat', lstat):
                 self.assertIsNone(public_asset('/app.js', directory))
+            self.assertTrue(injected, 'reparse fixture must intercept the canonical asset path')
 
     def test_import_graph_manifest_container_and_nginx_have_identical_sets(self):
         html = (ROOT / 'index.html').read_text(encoding='utf-8')
