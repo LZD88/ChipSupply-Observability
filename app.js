@@ -1,7 +1,9 @@
+import {queryBatch} from './prometheus.mjs';
+import {refreshCoordinator} from './refresh.mjs';
+import {preparationQueries,renderPreparation} from './preparation.mjs';
 const API = '/prometheus/api/v1';
 const $ = (id) => document.getElementById(id);
 const state = { rangeHours: 6, charts: {}, refreshing: false };
-const preparationModule = import('./preparation.mjs');
 
 const instantQueries = {
   success: '(sum(rate(agent_requests_total{status="success"}[5m])) or vector(0)) / sum(rate(agent_requests_total[5m]))',
@@ -29,9 +31,9 @@ const serviceQueries = [
   ['Prometheus', 'up{job="prometheus"}'],
 ];
 
-async function prometheus(path, params) {
+async function prometheus(path, params,signal) {
   const url = `${API}/${path}?${new URLSearchParams(params)}`;
-  const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+  const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: signal?AbortSignal.any([signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error(`Prometheus HTTP ${response.status}`);
   const payload = await response.json();
   if (payload.status !== 'success') throw new Error(payload.error || 'Prometheus 查询失败');
@@ -39,11 +41,11 @@ async function prometheus(path, params) {
 }
 
 async function query(expression) { return prometheus('query', { query: expression }); }
-async function queryRange(expression) {
-  const end = Math.floor(Date.now() / 1000);
+async function queryRange(expression,{signal,time}={}) {
+  const end = time??Math.floor(Date.now() / 1000);
   const start = end - state.rangeHours * 3600;
   const step = Math.max(30, Math.floor((end - start) / 180));
-  return prometheus('query_range', { query: expression, start, end, step });
+  return prometheus('query_range', { query: expression, start, end, step },signal);
 }
 
 function value(result, fallback = null) {
@@ -138,10 +140,11 @@ function drawChart(canvas, series, colors, formatY, dualAxis = false) {
   return true;
 }
 
-async function refreshCharts() {
+async function refreshCharts(context) {
   const successExpression = `${instantQueries.success} * 100`;
   const latencyExpression = 'histogram_quantile(0.95, sum by (le) (rate(agent_request_duration_seconds_bucket[5m])))';
-  const [success, latency, input, output] = await Promise.all([queryRange(successExpression), queryRange(latencyExpression), queryRange('sum(rate(agent_llm_input_tokens_total[5m]))'), queryRange('sum(rate(agent_llm_output_tokens_total[5m]))')]);
+  const [success, latency, input, output] = await Promise.all([queryRange(successExpression,context), queryRange(latencyExpression,context), queryRange('sum(rate(agent_llm_input_tokens_total[5m]))',context), queryRange('sum(rate(agent_llm_output_tokens_total[5m]))',context)]);
+  if(!context.current())return;
   const experience = [normalizeSeries(success, () => '成功率')[0] || { label: '成功率', values: [] }, normalizeSeries(latency, () => 'P95 耗时')[0] || { label: 'P95 耗时', values: [] }];
   const token = [...normalizeSeries(input, () => '输入'), ...normalizeSeries(output, () => '输出')];
   state.charts = { experience, token };
@@ -157,29 +160,29 @@ function redrawCharts() {
 
 function toast(message) { const node = $('toast'); node.textContent = message; node.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { node.hidden = true; }, 3500); }
 
-async function refresh() {
-  if (state.refreshing) return; state.refreshing = true; $('refresh').disabled = true; $('refresh').textContent = '刷新中…';
+async function refresh({signal,current}) {
+  const time=Math.floor(Date.now()/1000),expanded=document.querySelector('.operational-details').open;
+  $('refresh').disabled = true; $('refresh').textContent = '刷新中…';
   try {
-    // Optional diagnostics have an independent failure state.
-    preparationModule.then((module) => module.refreshPreparation(query, document)).catch(() => {});
-    const entries = Object.entries(instantQueries);
-    const [metrics, services] = await Promise.all([
-      Promise.all(entries.map(async ([key, expression]) => [key, await query(expression)])),
-      Promise.all(serviceQueries.map(async ([name, expression]) => [name, await query(expression)])),
-      refreshCharts(),
-    ]);
-    const data = Object.fromEntries(metrics); const health = renderServices(services);
-    renderKpis(data); renderQueue(data, health.RabbitMQ);
+    const expressions=Object.fromEntries(serviceQueries.map(([name,query],index)=>['service_'+index,query]));
+    if(expanded){Object.assign(expressions,instantQueries);for(const [key,query] of Object.entries(preparationQueries))expressions['prep_'+key]=query;}
+    const data=await queryBatch(expressions,{signal,time});if(!current())return;
+    const health=renderServices(serviceQueries.map(([name],index)=>[name,data['service_'+index]]));
+    if(expanded){renderKpis(data);renderQueue(data,health.RabbitMQ);renderPreparation(document,Object.fromEntries(Object.keys(preparationQueries).map(key=>[key,data['prep_'+key]])));await refreshCharts({signal,current,time});}
+    if(!current())return;
     setText('updated', `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`);
     window.dispatchEvent(new CustomEvent('live-telemetry-status', { detail: { prometheus: true } }));
   } catch (error) {
+    if(!current())return;
     const live = $('live-state'); live.className = 'live-state error'; live.querySelector('span').textContent = '数据源连接失败'; toast(error.message || '刷新失败');
     window.dispatchEvent(new CustomEvent('live-telemetry-status', { detail: { prometheus: false } }));
-  } finally { state.refreshing = false; $('refresh').disabled = false; $('refresh').textContent = '刷新数据'; }
+  } finally { if(current()){$('refresh').disabled = false; $('refresh').textContent = '刷新数据';} }
 }
 
-$('refresh').addEventListener('click', refresh);
-$('range').addEventListener('change', (event) => { state.rangeHours = Number(event.target.value); refresh(); });
+$('refresh').addEventListener('click', ()=>window.dispatchEvent(new Event('dashboard-refresh')));
+$('range').addEventListener('change', (event) => { state.rangeHours = Number(event.target.value); window.dispatchEvent(new Event('dashboard-refresh')); });
+document.querySelector('.operational-details').addEventListener('toggle',()=>window.dispatchEvent(new Event('dashboard-refresh')));
 $('open-trace').addEventListener('click', () => { const traceId = $('trace-id').value.trim(); if (!traceId) return toast('请先输入 Trace ID'); const left = encodeURIComponent(JSON.stringify({ datasource: 'tempo', queries: [{ refId: 'A', query: traceId, queryType: 'traceql' }], range: { from: 'now-1h', to: 'now' } })); window.open(`http://localhost:3001/explore?left=${left}`, '_blank', 'noopener'); });
 window.addEventListener('resize', (() => { let timer; return () => { clearTimeout(timer); timer = setTimeout(redrawCharts, 120); }; })());
-refresh(); setInterval(refresh, 10000);
+refreshCoordinator.add('legacy-observability',refresh,()=>!$('live-view').hidden&&!['#evaluations','#releases'].includes(location.hash.split('?')[0]));
+refreshCoordinator.tick();

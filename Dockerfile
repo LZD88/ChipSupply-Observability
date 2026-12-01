@@ -10,4 +10,7 @@ COPY diagnostics.mjs /usr/share/nginx/html/diagnostics.mjs
 COPY investigation.mjs /usr/share/nginx/html/investigation.mjs
 COPY conclusions.mjs /usr/share/nginx/html/conclusions.mjs
 COPY read-fetch.mjs /usr/share/nginx/html/read-fetch.mjs
+COPY refresh.mjs /usr/share/nginx/html/refresh.mjs
+COPY prometheus.mjs /usr/share/nginx/html/prometheus.mjs
+COPY preparation.mjs /usr/share/nginx/html/preparation.mjs
 EXPOSE 80
