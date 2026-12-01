@@ -1,0 +1,111 @@
+rule_files:
+  - ../../ops/prometheus/quality-alerts.yml
+evaluation_interval: 30s
+tests:
+  - name: completed-fast-with-slow-interrupted-requests
+    interval: 30s
+    input_series:
+      - series: 'agent_application_duration_v2_seconds_count{status="success"}'
+        values: '0+9x30'
+      - series: 'agent_application_duration_v2_seconds_count{status="failure"}'
+        values: '0+1x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="1"}'
+        values: '0+9x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="+Inf"}'
+        values: '0+9x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="failure",le="1"}'
+        values: '0+1x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="failure",le="+Inf"}'
+        values: '0+1x30'
+      - series: 'agent_application_duration_v2_seconds_count{status="interrupted"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="interrupted",le="1"}'
+        values: '0+0x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="interrupted",le="20"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="interrupted",le="+Inf"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_count{status="cancelled"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="cancelled",le="20"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="cancelled",le="+Inf"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_count{status="rejected"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="rejected",le="20"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="rejected",le="+Inf"}'
+        values: '0+100x30'
+    promql_expr_test:
+      - expr: 'sum(increase(agent_application_duration_v2_seconds_count{status=~"success|failure"}[5m]))'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 100}]
+      - expr: 'histogram_quantile(0.95,sum by(le)(rate(agent_application_duration_v2_seconds_bucket{status=~"success|failure"}[5m])))'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 0.9500000000000001}]
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AgentSlowRequestsSustained
+        exp_alerts: []
+  - name: sustained-completed-slow-requests
+    interval: 30s
+    input_series:
+      - series: 'agent_application_duration_v2_seconds_count{status="success"}'
+        values: '0+10x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="1"}'
+        values: '0+0x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="20"}'
+        values: '0+10x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="+Inf"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AgentSlowRequestsSustained
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Agent P95 above 10 seconds with at least 20 completed samples"}
+  - name: coverage-counters-reset-within-window
+    interval: 30s
+    input_series:
+      - series: 'agent_model_calls_v2_total{coverage="known"}'
+        values: '0+1x5 0+1x25'
+      - series: 'agent_model_calls_v2_total{coverage="missing"}'
+        values: '0+0x30'
+    promql_expr_test:
+      - expr: 'sum(increase(agent_model_calls_v2_total{coverage="known"}[300s]))'
+        eval_time: 5m
+        exp_samples: [{labels: '{}', value: 9}]
+      - expr: 'sum(increase(agent_model_calls_v2_total{coverage="missing"}[300s]))'
+        eval_time: 5m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: 'sum(increase(agent_model_cost_coverage_v2_total{state="unavailable"}[300s]))'
+        eval_time: 5m
+        exp_samples: []
+  - name: sparse-completed-samples-cannot-trigger-slow-alert
+    interval: 1m
+    input_series:
+      - series: 'agent_application_duration_v2_seconds_count{status="success"}'
+        values: '0+1x20'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="20"}'
+        values: '0+1x20'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="+Inf"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AgentSlowRequestsSustained
+        exp_alerts: []
+  - name: historical-missing-usage-is-outside-the-selected-window
+    interval: 30s
+    input_series:
+      - series: 'agent_model_calls_v2_total{coverage="known"}'
+        values: '0+1x30'
+      - series: 'agent_model_calls_v2_total{coverage="missing"}'
+        values: '0 1 2 3 4 5 5+0x25'
+    promql_expr_test:
+      - expr: 'sum(increase(agent_model_calls_v2_total{coverage="missing"}[300s]))'
+        eval_time: 10m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: 'sum(increase(agent_model_calls_v2_total{coverage="missing"}[600s]))'
+        eval_time: 10m
+        exp_samples: [{labels: '{}', value: 5}]

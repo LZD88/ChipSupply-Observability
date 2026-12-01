@@ -13,4 +13,5 @@ COPY read-fetch.mjs /usr/share/nginx/html/read-fetch.mjs
 COPY refresh.mjs /usr/share/nginx/html/refresh.mjs
 COPY prometheus.mjs /usr/share/nginx/html/prometheus.mjs
 COPY preparation.mjs /usr/share/nginx/html/preparation.mjs
+COPY alerts.mjs /usr/share/nginx/html/alerts.mjs
 EXPOSE 80

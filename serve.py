@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
+from alerts import AlertSampler, default_path
 
 
 ROOT = Path(__file__).resolve().parent
@@ -57,6 +58,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/healthz":
             self._reply(200, b"ok\n", "text/plain; charset=utf-8", head_only=head_only)
+            return
+        if path == '/telemetry/alerts':
+            sampler=getattr(self.server,'alert_sampler',None)
+            payload=sampler.store.snapshot() if sampler else {'sampledAt':None,'rules':[],'events':[],'notificationsEnabled':False,'unavailable':True}
+            self._reply(200,json.dumps(payload,ensure_ascii=False).encode('utf-8'),'application/json; charset=utf-8',head_only=head_only,no_store=True)
             return
         if path == "/telemetry/langfuse/status":
             origin = urlsplit(self.langfuse_url)
@@ -205,11 +211,15 @@ def main():
     handler = partial(DashboardHandler, prometheus_url=args.prometheus_url,
                       agent_api_url=args.agent_api_url, tempo_url=args.tempo_url)
     with DashboardServer((args.host, args.port), handler) as server:
+        server.alert_sampler=AlertSampler(args.prometheus_url,default_path())
+        server.alert_sampler.start()
         print(f"Dashboard: http://{args.host}:{args.port}; Prometheus: {args.prometheus_url}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            server.alert_sampler.close()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,128 @@
+"""Fixed aggregate monitoring. No user credentials, arbitrary URLs or notifications."""
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import threading
+import time
+from urllib.parse import urlencode
+from urllib.request import ProxyHandler, Request, build_opener
+
+QUERIES = {
+    'samples':'sum(increase(agent_application_duration_v2_seconds_count{status=~"success|failure"}[5m]))',
+    'failures':'sum(increase(agent_application_duration_v2_seconds_count{status="failure"}[5m]))',
+    'p95':'histogram_quantile(0.95,sum by(le)(rate(agent_application_duration_v2_seconds_bucket{status=~"success|failure"}[5m])))',
+    'workers':'sum(agent_evaluation_workers_online)',
+    'waiting':'max(agent_evaluation_queue_oldest_seconds)',
+}
+RULES = {
+    'failure_rate':{'label':'失败率持续升高','threshold':0.1,'durationSeconds':120,'minSamples':20,'unit':'ratio'},
+    'slow_requests':{'label':'请求持续偏慢','threshold':10,'durationSeconds':120,'minSamples':20,'unit':'seconds'},
+    'worker_offline':{'label':'评测执行进程离线','threshold':1,'durationSeconds':60,'minSamples':None,'unit':'workers'},
+    'queue_wait':{'label':'评测排队等待过长','threshold':300,'durationSeconds':120,'minSamples':None,'unit':'seconds'},
+}
+
+def utc(stamp): return datetime.fromtimestamp(stamp,timezone.utc).isoformat()
+def finite(value):return isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
+
+class AlertStore:
+    def __init__(self,path,*,rules=None):
+        self.path=Path(path);self.rules=rules or RULES;self.lock=threading.RLock()
+        self.states={};self.events=[];self.sampled_at=None;self.last_observed=None
+        try:
+            saved=json.loads(self.path.read_text(encoding='utf-8'))
+            self.events=saved.get('events',[])[-500:]
+            # Downtime never counts as a healthy/breaching observation.
+            self.states={key:{'status':'UNKNOWN','pendingSince':None,'active':bool(value.get('active')),
+                              'lastKnownStatus':value.get('status')} for key,value in saved.get('states',{}).items() if key in self.rules}
+        except (OSError,ValueError,TypeError):pass
+
+    def observe(self,values,*,now=None):
+        now=time.time() if now is None else now
+        with self.lock:
+            samples=values.get('samples');self.sampled_at=utc(now)
+            gap=self.last_observed is not None and (now-self.last_observed>65 or now<self.last_observed)
+            self.last_observed=now
+            for key,rule in self.rules.items():
+                value=({'failure_rate':values.get('failures')/samples if finite(samples) and samples>0 and finite(values.get('failures')) else None,
+                        'slow_requests':values.get('p95'),'worker_offline':values.get('workers'),'queue_wait':values.get('waiting')})[key]
+                sufficient=finite(value) and (rule['minSamples'] is None or finite(samples) and samples>=rule['minSamples'])
+                previous=self.states.get(key,{'status':'UNKNOWN','pendingSince':None,'active':False})
+                state={**previous,'value':value if finite(value) else None,'samples':samples if finite(samples) else None,'sampledAt':utc(now)}
+                if not sufficient:
+                    state.update(status='UNKNOWN',pendingSince=None,condition=None)
+                else:
+                    breach=value<rule['threshold'] if key=='worker_offline' else value>rule['threshold']
+                    condition='breach' if breach else 'healthy'
+                    since=previous.get('pendingSince') if previous.get('condition')==condition and not gap else now
+                    if since is None:since=now
+                    elapsed=max(0,now-since)
+                    state.update(condition=condition,pendingSince=since)
+                    if breach:
+                        state['status']='FIRING' if previous.get('active') or elapsed>=rule['durationSeconds'] else 'PENDING'
+                        if state['status']=='FIRING':state['active']=True
+                    elif previous.get('active'):
+                        state['status']='RECOVERING'
+                        if elapsed>=rule['durationSeconds']:state.update(status='OK',active=False)
+                    else:state['status']='OK'
+                if state['status']!=previous['status']:
+                    transition='RECOVERED' if previous.get('active') and not state.get('active') and state['status']=='OK' else state['status']
+                    self.events.append({'rule':key,'label':rule['label'],'status':transition,'at':utc(now),'value':state['value'],'samples':state['samples']})
+                self.states[key]=state
+            self.events=self.events[-500:];self._save()
+        return self.snapshot()
+
+    def _save(self):
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        temporary=self.path.with_suffix('.tmp')
+        temporary.write_text(json.dumps({'states':self.states,'events':self.events},ensure_ascii=False),encoding='utf-8')
+        temporary.replace(self.path)
+
+    def snapshot(self):
+        with self.lock:
+            return {'source':'fixed-prometheus-queries','sampledAt':self.sampled_at,'intervalSeconds':30,
+                    'rules':[{**rule,'id':key,**self.states.get(key,{'status':'UNKNOWN'})} for key,rule in self.rules.items()],
+                    'events':list(reversed(self.events[-100:])),'notificationsEnabled':False,
+                    'limitation':'五分钟聚合样本；触发和恢复均需连续有效采样。数据缺失不代表正常。'}
+
+class AlertSampler:
+    def __init__(self,prometheus_url,path,*,fetcher=None,interval=30):
+        self.origin=prometheus_url.rstrip('/');self.store=AlertStore(path);self.stop_event=threading.Event();self.interval=interval
+        self.fetcher=fetcher or self._fetch;self.thread=None
+
+    def _fetch(self):
+        expression=' or '.join(f'label_replace(({query}),"dashboard_key","{key}","","")' for key,query in QUERIES.items())
+        target=self.origin+'/api/v1/query?'+urlencode({'query':expression,'time':str(int(time.time()))})
+        opener=build_opener(ProxyHandler({}))
+        with opener.open(Request(target,headers={'Accept':'application/json'}),timeout=8) as response:
+            data=json.load(response)
+        if data.get('status')!='success':raise ValueError('metrics unavailable')
+        values={}
+        for row in data.get('data',{}).get('result',[]):
+            key=row.get('metric',{}).get('dashboard_key')
+            if key in QUERIES:
+                try:values[key]=float(row['value'][1])
+                except (ValueError,TypeError,KeyError):pass
+        return values
+
+    def sample(self):
+        try:values=self.fetcher()
+        except Exception:values={}
+        return self.store.observe(values)
+
+    def start(self):
+        def loop():
+            while not self.stop_event.is_set():
+                try:self.sample()
+                except OSError:pass  # Read-only deployment: sampler stays alive; health remains unknown/stale.
+                self.stop_event.wait(self.interval)
+        self.thread=threading.Thread(target=loop,name='fixed-alert-sampler',daemon=True);self.thread.start()
+
+    def close(self):
+        self.stop_event.set()
+        if self.thread:self.thread.join(timeout=10)
+
+def default_path():
+    base=Path(os.getenv('LOCALAPPDATA') or Path.home()/'.local'/'share')
+    return base/'ChipSupply'/'observability'/'alerts.json'

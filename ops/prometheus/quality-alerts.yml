@@ -1,0 +1,25 @@
+# Optional dedicated Prometheus deployment reference; native serve.py records local transitions.
+groups:
+  - name: chipsupply-quality
+    interval: 30s
+    rules:
+      - alert: AgentFailureRateSustained
+        expr: (sum(increase(agent_application_duration_v2_seconds_count{status="failure"}[5m])) / sum(increase(agent_application_duration_v2_seconds_count{status=~"success|failure"}[5m])) > 0.1) and (sum(increase(agent_application_duration_v2_seconds_count{status=~"success|failure"}[5m])) >= 20)
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Agent failure ratio above 10% with at least 20 completed samples"}
+      - alert: AgentSlowRequestsSustained
+        expr: (histogram_quantile(0.95, sum by (le) (rate(agent_application_duration_v2_seconds_bucket{status=~"success|failure"}[5m]))) > 10) and (sum(increase(agent_application_duration_v2_seconds_count{status=~"success|failure"}[5m])) >= 20)
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Agent P95 above 10 seconds with at least 20 completed samples"}
+      - alert: EvaluationWorkerOffline
+        expr: sum(agent_evaluation_workers_online) < 1
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "No evaluation worker heartbeat is online"}
+      - alert: EvaluationQueueWaiting
+        expr: max(agent_evaluation_queue_oldest_seconds) > 300
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Oldest evaluation task waits over 300 seconds"}

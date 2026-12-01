@@ -11,6 +11,7 @@
   <script type="module" src="/workbench.mjs"></script>
   <script type="module" src="/releases.mjs"></script>
   <script type="module" src="/diagnostics.mjs"></script>
+  <script type="module" src="/alerts.mjs"></script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳至主要内容</a>
@@ -97,6 +98,7 @@
       <details id="diagnostic-detail" hidden><summary>本次处理详情</summary><div id="diagnostic-detail-content"></div></details>
     </section>
 
+    <section class="panel alert-panel" aria-label="持续异常与恢复"><div class="panel-head"><div><span class="panel-kicker">持续异常</span><h2>需要关注的变化</h2></div><span id="alert-freshness">尚未采样</span></div><div id="alert-rules" class="alert-rule-grid"></div><p class="diagnostic-note">请求类规则至少 20 个五分钟样本，异常与恢复均需连续观察；缺数据保持未知，不发送外部通知。</p><details><summary>触发与恢复记录</summary><div id="alert-history"></div></details></section>
     <details class="operational-details"><summary>基础设施、历史指标与趋势</summary><label class="legacy-range">历史趋势窗口 <select id="range" aria-label="趋势时间范围"><option value="1">最近 1 小时</option><option value="6" selected>最近 6 小时</option><option value="24">最近 24 小时</option></select></label>
     <section class="kpi-grid" aria-label="核心指标">
       <article class="kpi accent-green"><div class="kpi-head"><span>Agent 成功率</span><svg class="icon"><use href="#icon-check"/></svg></div><strong id="success-rate">—</strong><small>最近 5 分钟 · 完成质量</small><div class="mini-track"><span id="success-track"></span></div></article>
