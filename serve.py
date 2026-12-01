@@ -6,6 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -14,6 +15,33 @@ from alerts import AlertSampler, default_path
 
 
 ROOT = Path(__file__).resolve().parent
+PUBLIC_ASSETS = frozenset(json.loads((ROOT / 'public-assets.json').read_text(encoding='utf-8')))
+
+
+def public_asset(path, root=ROOT):
+    """Approve canonical URL spelling and the actual regular file, including on Windows."""
+    # Do not allow a decoder or OS path parser to invent a second resource name.
+    if (not path.startswith('/') or '%' in path or '\\' in path or '//' in path
+            or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        return None
+    name = 'index.html' if path == '/' else path[1:]
+    if name not in PUBLIC_ASSETS or any(part.startswith('.') for part in name.split('/')):
+        return None
+    root = Path(root).resolve()
+    target = root / name
+    try:
+        current = root
+        for part in Path(name).parts:
+            current /= part
+            info = current.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+                return None  # FILE_ATTRIBUTE_REPARSE_POINT includes junctions and links.
+        if target.resolve() != target or not stat.S_ISREG(info.st_mode):
+            return None
+        target.resolve().relative_to(root)
+    except (OSError, ValueError):
+        return None
+    return target
 
 def assistant_url():
     value = os.getenv('ASSISTANT_URL', 'http://localhost:' + os.getenv('FRONTEND_PORT', '3000'))
@@ -34,14 +62,14 @@ def release_read_path(path):
 def diagnostic_read_path(path):
     return bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
 
-
 def feedback_evidence_path(path):
     return bool(re.fullmatch(r'/api/feedback/requests/[a-f0-9-]{36}/evidence',path))
 
 
 class DashboardHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, prometheus_url, agent_api_url="http://127.0.0.1:8090",
-                 tempo_url="http://127.0.0.1:3200", langfuse_url=None, **kwargs):
+                 tempo_url="http://127.0.0.1:3200", langfuse_url=None, static_root=None, **kwargs):
+        self.static_root = Path(static_root) if static_root is not None else ROOT
         self.prometheus_url = prometheus_url.rstrip("/")
         self.agent_api_url = agent_api_url.rstrip("/")
         self.tempo_url = tempo_url.rstrip("/")
@@ -109,10 +137,20 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         head_only=head_only, no_store=True)
             return
         if not path.startswith("/prometheus/"):
-            if head_only:
-                super().do_HEAD()
-            else:
-                super().do_GET()
+            # BaseHTTPRequestHandler collapses a leading // during parsing;
+            # retain the original request target for the static allowlist.
+            raw_target = self.requestline.split()[1]
+            target = public_asset(raw_target.split('?', 1)[0], self.static_root)
+            if target is None:
+                self._reply(404, b'not found\n', 'text/plain; charset=utf-8', head_only=head_only)
+                return
+            try:
+                body = target.read_bytes()
+            except OSError:
+                self._reply(404, b'not found\n', 'text/plain; charset=utf-8', head_only=head_only)
+                return
+            content_type = 'text/javascript' if target.suffix in {'.js', '.mjs'} else self.guess_type(str(target))
+            self._reply(200, body, content_type, head_only=head_only)
             return
 
         # Append to a fixed upstream. Never interpret browser input as a host.

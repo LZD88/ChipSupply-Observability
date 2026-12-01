@@ -1,0 +1,19 @@
+[
+  "index.html",
+  "styles.css",
+  "app.js",
+  "quality.mjs",
+  "workbench.mjs",
+  "releases.mjs",
+  "diagnostics.mjs",
+  "investigation.mjs",
+  "conclusions.mjs",
+  "read-fetch.mjs",
+  "refresh.mjs",
+  "prometheus.mjs",
+  "preparation.mjs",
+  "alerts.mjs",
+  "quality-loop.mjs",
+  "links.mjs",
+  "navigation.mjs"
+]
