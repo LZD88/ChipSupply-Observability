@@ -7,7 +7,7 @@ export function timelineRows(stages,duration) {
 }
 export function renderTimeline(host,data) {
   const rows=timelineRows(data.stages,data.durationSeconds);
-  const names={input_check:'安全检查',classification:'识别请求',preparation:'准备环境',model:'模型处理',tool:'业务工具'};
+  const names={input_check:'安全检查',classification:'识别请求',preparation:'准备环境',model:'模型处理',tool:'业务工具',standard_quote:'标准比价'};
   const section=document.createElement('section');section.className='request-timeline';section.setAttribute('aria-label','请求耗时时间轴');
   const heading=document.createElement('h3');heading.textContent='时间用在哪里';section.append(heading);
   const hint=document.createElement('p');hint.className='diagnostic-note';hint.textContent=`横轴为请求开始后经过的时间；重叠代表同时执行，不能相加。${data.firstAnswerSeconds==null?'未产生主答案':`主答案从 ${data.firstAnswerSeconds.toFixed(2)} 秒开始`}。`;section.append(hint);

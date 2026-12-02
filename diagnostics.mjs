@@ -1,7 +1,7 @@
 import {renderTimeline} from './investigation.mjs';
 import {queryBatch,metricNumber} from './prometheus.mjs';
 import {latestRefresh,refreshCoordinator} from './refresh.mjs';
-const routes = {direct:'固定安全回复',lightweight:'简单问答与查询',sandbox:'复杂采购与沙箱',resume:'继续审批流程',unclassified:'安全检查阶段'};
+const routes = {direct:'固定安全回复',lightweight:'简单问答与查询',standard_quote:'标准采购比价',sandbox:'复杂采购与沙箱',resume:'继续审批流程',unclassified:'安全检查阶段'};
 const outcomes = {success:'已完成',failure:'处理失败',rejected:'未通过检查',interrupted:'等待确认',cancelled:'已停止'};
 export function routeQueries(route,minutes=5) {
   minutes=Number.isFinite(Number(minutes))&&Number(minutes)>=.016&&Number(minutes)<=10080?Number(minutes):5;
@@ -40,6 +40,23 @@ export function coverageLabel({known,missing,partial,unavailable}) {
   const usage=total===0?'所选窗口无模型调用，用量覆盖不适用':total==null?'用量覆盖未知（缺采集）':`用量覆盖约 ${known.toFixed(1)}/${total.toFixed(1)} 次调用（${(known/total*100).toFixed(1)}%）`;
   return `${usage} · ${count(partial)} 次请求费用不完整 · ${count(unavailable)} 次费用未知。窗口内计数器增量为 Prometheus 估算；缺单价或用量时费用未知，已知小计不等于完整总额。`;
 }
+export function alertRequestFilters(window) {
+  if(!window||typeof window.start!=='string'||typeof window.end!=='string'||!['failure','slow'].includes(window.kind))return null;
+  const start=new Date(window.start),end=new Date(window.end);
+  if(end.getTime()-start.getTime()!==300000)return null;
+  if(window.kind==='slow'&&(!Number.isFinite(window.thresholdSeconds)||window.thresholdSeconds<=0||window.thresholdSeconds>86400))return null;
+  return {
+    start:start.toISOString(),end:end.toISOString(),completion_window:'true',completed_only:'true',
+    sort:window.kind==='slow'?'slowest':'recent',
+    ...(window.kind==='failure'?{outcome:'failure'}:{
+      min_duration:String(window.thresholdSeconds),min_duration_exclusive:'true',
+    }),
+  };
+}
+const localDateInput = utc => {
+  const date=new Date(utc);
+  return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,19);
+};
 async function api(path,signal) {
   const response=await fetch('/api/diagnostics/requests'+path,{credentials:'same-origin',cache:'no-store',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)});
   if(!response.ok) throw new Error(response.status===401?'先登录采购助手，再返回此页刷新。':response.status===403?'当前账号未开通跨账号诊断权限。':response.status===404?'该版本尚未采集此记录，或记录已过期。':`诊断服务暂不可用（${response.status}）`);
@@ -48,12 +65,20 @@ async function api(path,signal) {
 export function bootDiagnostics() {
   const $=id=>document.getElementById(id);if(!$('route-diagnostics'))return;
   let page=1, sequence=0, detailSequence=0,listController;
-  let quick='all';
-  const windowMinutes=()=>{const start=$('request-start').value,end=$('request-end').value;return start?Math.max(1/60,Math.min(10080,((end?new Date(end):new Date())-new Date(start))/60000)):Number($('diagnostic-window').value);};
-  function applyQuick(value){quick=value;page=1;$('request-outcome').value=value==='failure'?'failure':'';$('request-sort').value=value==='slow'?'slowest':'recent';load();document.querySelector('.request-filters').scrollIntoView({behavior:'smooth',block:'center'});}
+  let quick='all',alertFilters=null;
+  const windowMinutes=()=>{if(alertFilters)return 5;const start=$('request-start').value,end=$('request-end').value;return start?Math.max(1/60,Math.min(10080,((end?new Date(end):new Date())-new Date(start))/60000)):Number($('diagnostic-window').value);};
+  function clearAlert() {
+    if(!alertFilters)return;
+    alertFilters=null;$('request-alert-context').hidden=true;
+    for(const id of ['request-start','request-end','request-outcome','request-sort'])$(id).disabled=false;
+  }
+  function resetFilters() {
+    clearAlert();$('request-filter-form').reset();$('request-route-filter').value='';quick='all';page=1;
+  }
+  function applyQuick(value){clearAlert();quick=value;page=1;$('request-outcome').value=value==='failure'?'failure':'';$('request-sort').value=value==='first_answer'?'first_answer':value==='slow'||value==='duration'?'slowest':'recent';load();document.querySelector('.request-filters').scrollIntoView({behavior:'smooth',block:'center'});}
   const metricRefresh=latestRefresh(async({signal,current})=>{
     if(document.hidden||$('live-view').hidden)return;
-    const minutes=windowMinutes(),time=$('request-end').value?new Date($('request-end').value).getTime()/1000:Math.floor(Date.now()/1000);
+    const minutes=windowMinutes(),time=alertFilters?new Date(alertFilters.end).getTime()/1000:$('request-end').value?new Date($('request-end').value).getTime()/1000:Math.floor(Date.now()/1000);
     try {
       const data=await queryBatch(diagnosticQueries(minutes),{signal,time});if(!current())return;
       const cards=Object.entries({'':'全部路径',...routes}).map(([route,label])=>{
@@ -65,7 +90,7 @@ export function bootDiagnostics() {
       $('route-diagnostics').replaceChildren(...cards);
       cards.forEach((card,index)=>{card.tabIndex=0;card.setAttribute('role','button');card.title='查看此路径请求';const go=()=>{$('request-route-filter').value=['',...Object.keys(routes)][index];page=1;load();$('request-diagnostic-list').scrollIntoView({behavior:'smooth'});};card.onclick=go;card.onkeydown=e=>{if(e.key==='Enter')go();};});
       const values=['count','success','answer','p95'].map(key=>metricNumber(data[key]));
-      $('request-overview').replaceChildren(...['请求量','完成成功率','首答案 P95','全程 P95'].map((label,i)=>{const item=node('button',null,'request-overview-card');item.type='button';const value=values[i];item.append(node('span',label),node('strong',value==null?'未采集':i===0?'约 '+value.toFixed(1):i===1?(value*100).toFixed(1)+'%':seconds(value)));item.onclick=()=>applyQuick(i===1?'failure':i>1?'slow':'all');return item;}));
+      $('request-overview').replaceChildren(...['请求量','完成成功率','首答案 P95','全程 P95'].map((label,i)=>{const item=node('button',null,'request-overview-card');item.type='button';const value=values[i];item.append(node('span',label),node('strong',value==null?'未采集':i===0?'约 '+value.toFixed(1):i===1?(value*100).toFixed(1)+'%':seconds(value)));item.onclick=()=>applyQuick(['all','failure','first_answer','duration'][i]);return item;}));
       const [known,missing,partial,unavailable]=['known','missing','partial','unavailable'].map(key=>metricNumber(data[key]));
       $('usage-coverage').textContent=coverageLabel({known,missing,partial,unavailable});
       $('diagnostic-freshness').textContent=`${$('request-start').value?'所选时间段':'最近 '+minutes.toFixed(0)+' 分钟'} · ${new Date(time*1000).toLocaleTimeString()} 查询 · application-v2`;
@@ -106,21 +131,38 @@ export function bootDiagnostics() {
     if(quick==='slow')params.set('min_duration',$('request-slow-target').value||10);
     if(quick==='tool')params.set('tool_error','true');
     if($('request-route-filter').value)params.set('route',$('request-route-filter').value);
+    if(alertFilters)for(const [key,value] of Object.entries(alertFilters))params.set(key,value);
     try {
       const data=await api('?'+params,listController.signal);if(ticket!==sequence)return;
+      if(alertFilters&&data.completionWindow!==true)throw new Error('助手版本暂未支持告警完成时间筛选，请更新后再查。');
       const list=$('request-diagnostic-list');list.replaceChildren();
-      for(const request of data.items){const row=node('button',null,'diagnostic-row');row.type='button';row.append(node('span',routes[request.route]||request.route),node('span',outcomes[request.outcome]||request.outcome),node('b',seconds(request.durationSeconds)),node('small',String(request.createdAt||'').replace('T',' ')),node('span','查看详情 →'));row.addEventListener('click',()=>detail(request.requestId));list.append(row);}
-      $('diagnostic-status').textContent=data.items.length?`共 ${data.total} 条可见记录 · 最长保留 7 天，容量不足时较早记录会提前清理`:'暂无可见处理记录；发送一次问题后刷新。';
+      for(const request of data.items){const row=node('button',null,'diagnostic-row');row.type='button';const firstAnswer=params.get('sort')==='first_answer';row.append(node('span',routes[request.route]||request.route),node('span',outcomes[request.outcome]||request.outcome),node('b',firstAnswer?`首答案 ${seconds(request.firstAnswerSeconds)}`:seconds(request.durationSeconds)),node('small',String(request.createdAt||'').replace('T',' ')),node('span','查看详情 →'));row.addEventListener('click',()=>detail(request.requestId));list.append(row);}
+      $('diagnostic-status').textContent=data.items.length?`共 ${data.total} 条可见记录 · 最长保留 7 天，容量不足时较早记录会提前清理`:alertFilters?'当时没有可见的匹配明细。聚合指标仍可能有样本，明细可能未留存或超出当前账号范围。':'暂无可见处理记录。';
       $('diagnostic-page').textContent=`第 ${page} 页`;$('diagnostic-prev').disabled=page===1;$('diagnostic-next').disabled=page*20>=data.total;
     } catch(error) {if(ticket===sequence&&error.name!=='AbortError'){$('request-diagnostic-list').replaceChildren();$('diagnostic-status').textContent=error.message;}}
   }
   $('diagnostic-refresh').onclick=()=>{load();metrics();};
   document.querySelectorAll('[data-request-quick]').forEach(button=>button.onclick=()=>{document.querySelectorAll('[data-request-quick]').forEach(x=>x.classList.toggle('active',x===button));applyQuick(button.dataset.requestQuick);});
   $('request-filter-form').onsubmit=e=>{e.preventDefault();page=1;load();metrics();};
-  $('request-filter-reset').onclick=()=>{$('request-filter-form').reset();$('request-route-filter').value='';quick='all';page=1;load();};
-  $('diagnostic-window').onchange=()=>{$('request-start').value='';$('request-end').value='';page=1;load();metrics();};
+  $('request-filter-reset').onclick=()=>{resetFilters();load();metrics();};
+  $('request-alert-clear').onclick=()=>{resetFilters();load();metrics();};
+  $('diagnostic-window').onchange=()=>{clearAlert();$('request-start').value='';$('request-end').value='';page=1;load();metrics();};
   $('request-route-filter').onchange=$('diagnostic-all-users').onchange=()=>{page=1;load();};
   $('diagnostic-prev').onclick=()=>{page--;load();};$('diagnostic-next').onclick=()=>{page++;load();};
+  window.addEventListener('diagnostic-alert-window',event=>{
+    const filters=alertRequestFilters(event.detail);
+    if(!filters)return;
+    resetFilters();alertFilters=filters;
+    $('request-start').value=localDateInput(filters.start);$('request-end').value=localDateInput(filters.end);
+    $('request-outcome').value=filters.outcome||'';$('request-sort').value=filters.sort;
+    for(const id of ['request-start','request-end','request-outcome','request-sort'])$(id).disabled=true;
+    $('request-alert-context').hidden=false;
+    $('request-alert-text').textContent=`${event.detail.label} · ${new Date(filters.start).toLocaleString()} 至 ${new Date(filters.end).toLocaleString()} · ${filters.outcome?'失败请求':`全程超过 ${filters.min_duration} 秒的已结束请求`}`;
+    document.querySelectorAll('[data-request-quick]').forEach(button=>button.classList.remove('active'));
+    ++detailSequence;$('diagnostic-detail').hidden=true;
+    load();metrics();$('request-alert-context').scrollIntoView({behavior:'smooth',block:'start'});
+    $('request-alert-context').focus({preventScroll:true});
+  });
   const fromHash=()=>{const id=new URLSearchParams(location.hash.split('?')[1]||'').get('requestId');if(id&&/^[a-f0-9-]{36}$/.test(id))detail(id);};
   window.addEventListener('hashchange',()=>{metricRefresh.cancel();listController?.abort();queueMicrotask(()=>{if(!$('live-view').hidden)fromHash();});});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){metricRefresh.cancel();listController?.abort();}});

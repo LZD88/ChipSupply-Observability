@@ -22,6 +22,8 @@ RULES = {
     'worker_offline':{'label':'评测执行进程离线','threshold':1,'durationSeconds':60,'minSamples':None,'unit':'workers'},
     'queue_wait':{'label':'评测排队等待过长','threshold':300,'durationSeconds':120,'minSamples':None,'unit':'seconds'},
 }
+REQUEST_RULES = {"failure_rate", "slow_requests"}
+REQUEST_WINDOW_SECONDS = 300
 
 def utc(stamp): return datetime.fromtimestamp(stamp,timezone.utc).isoformat()
 def finite(value):return isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
@@ -38,8 +40,9 @@ class AlertStore:
                               'lastKnownStatus':value.get('status')} for key,value in saved.get('states',{}).items() if key in self.rules}
         except (OSError,ValueError,TypeError):pass
 
-    def observe(self,values,*,now=None):
+    def observe(self,values,*,now=None,query_at=None):
         now=time.time() if now is None else now
+        query_at=now if query_at is None else query_at
         with self.lock:
             samples=values.get('samples');self.sampled_at=utc(now)
             gap=self.last_observed is not None and (now-self.last_observed>65 or now<self.last_observed)
@@ -52,6 +55,7 @@ class AlertStore:
                 state={**previous,'value':value if finite(value) else None,'samples':samples if finite(samples) else None,'sampledAt':utc(now)}
                 if not sufficient:
                     state.update(status='UNKNOWN',pendingSince=None,condition=None)
+                    state.pop('investigation',None)
                 else:
                     breach=value<rule['threshold'] if key=='worker_offline' else value>rule['threshold']
                     condition='breach' if breach else 'healthy'
@@ -66,9 +70,19 @@ class AlertStore:
                         state['status']='RECOVERING'
                         if elapsed>=rule['durationSeconds']:state.update(status='OK',active=False)
                     else:state['status']='OK'
+                    if key in REQUEST_RULES:
+                        state['investigation'] = {
+                            'start': utc(query_at-REQUEST_WINDOW_SECONDS),
+                            'end': utc(query_at),
+                            'kind': 'failure' if key == 'failure_rate' else 'slow',
+                            'thresholdSeconds': rule['threshold'] if key == 'slow_requests' else None,
+                        }
                 if state['status']!=previous['status']:
                     transition='RECOVERED' if previous.get('active') and not state.get('active') and state['status']=='OK' else state['status']
-                    self.events.append({'rule':key,'label':rule['label'],'status':transition,'at':utc(now),'value':state['value'],'samples':state['samples']})
+                    event={'rule':key,'label':rule['label'],'status':transition,'at':utc(now),'value':state['value'],'samples':state['samples']}
+                    if state.get('investigation'):
+                        event['investigation']=state['investigation']
+                    self.events.append(event)
                 self.states[key]=state
             self.events=self.events[-500:];self._save()
         return self.snapshot()
@@ -89,11 +103,11 @@ class AlertStore:
 class AlertSampler:
     def __init__(self,prometheus_url,path,*,fetcher=None,interval=30):
         self.origin=prometheus_url.rstrip('/');self.store=AlertStore(path);self.stop_event=threading.Event();self.interval=interval
-        self.fetcher=fetcher or self._fetch;self.thread=None
+        self.fetcher=fetcher;self.thread=None
 
-    def _fetch(self):
+    def _fetch(self,query_at):
         expression=' or '.join(f'label_replace(({query}),"dashboard_key","{key}","","")' for key,query in QUERIES.items())
-        target=self.origin+'/api/v1/query?'+urlencode({'query':expression,'time':str(int(time.time()))})
+        target=self.origin+'/api/v1/query?'+urlencode({'query':expression,'time':str(query_at)})
         opener=build_opener(ProxyHandler({}))
         with opener.open(Request(target,headers={'Accept':'application/json'}),timeout=8) as response:
             data=json.load(response)
@@ -107,9 +121,10 @@ class AlertSampler:
         return values
 
     def sample(self):
-        try:values=self.fetcher()
+        query_at=int(time.time())
+        try:values=self.fetcher() if self.fetcher else self._fetch(query_at)
         except Exception:values={}
-        return self.store.observe(values)
+        return self.store.observe(values,query_at=query_at)
 
     def start(self):
         def loop():

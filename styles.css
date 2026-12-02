@@ -196,3 +196,23 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
 .legacy-range{display:flex;align-items:center;gap:12px;margin:12px 0 22px;color:#60786a;font-size:13px}.legacy-range select{padding:8px;border:1px solid #d6e1db;border-radius:6px;background:#fff;color:#3c5d4b}
 .alert-panel{margin:24px 0;padding:24px}.alert-rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.alert-rule{padding:14px;border:1px solid #dbe7e8;border-radius:10px;margin:0;background:#f6f9fa}.alert-rule.firing{border-color:#e3ada5;background:#fff2ef;color:#a33d32}.alert-rule.pending,.alert-rule.recovering{background:#fff9e9}.alert-rule.unknown{color:#6c7782}.alert-panel summary{cursor:pointer;margin:12px 0}.alert-panel #alert-history{max-height:320px;overflow:auto;font-size:13px}@media(max-width:600px){.alert-rule-grid{grid-template-columns:1fr}.alert-panel{padding:18px}}
 .quality-loop{padding:24px;margin:24px 0}.quality-loop>summary{cursor:pointer;font-size:18px;font-weight:650;color:#183a42}.quality-loop section+section{border-top:1px solid #e2eaed;margin-top:24px;padding-top:18px}.quality-loop-card{border:1px solid #dbe7e8;border-radius:12px;padding:16px;margin:12px 0;background:#fcfefe}.quality-loop-card h3{font-size:16px;margin:0 0 10px}.quality-loop-card button,.quality-loop-card a{margin:8px 8px 0 0}.quality-loop-card textarea{display:block;width:100%;min-height:70px;margin:8px 0;box-sizing:border-box}.quality-loop-card input,.quality-loop-card select{display:block;max-width:100%;min-height:38px;width:100%;box-sizing:border-box;border:1px solid #cddcde;border-radius:7px;padding:8px;background:#fff}.quality-loop-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}.quality-loop-card label{font-size:13px}.quality-loop-card pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}.quality-loop-card summary{cursor:pointer;font-weight:600}.quality-loop #quality-calibration button{margin:6px 8px 6px 0}@media(max-width:600px){.quality-loop{padding:18px}.quality-loop-fields{grid-template-columns:1fr}.quality-loop .panel-head{align-items:flex-start;gap:10px}}
+
+.alert-rule,.alert-event,.request-alert-context {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px;
+}
+.alert-event {
+  padding:10px 2px;
+  border-bottom:1px solid var(--line);
+}
+.request-alert-context {
+  padding:10px 14px;
+  margin-bottom:14px;
+  border:1px solid #c8ded5;
+  border-radius:8px;
+  background:#f1faf5;
+}
+.request-alert-context p { margin:0; font-size:13px; }

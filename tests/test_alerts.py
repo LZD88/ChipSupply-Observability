@@ -33,6 +33,24 @@ class AlertTests(unittest.TestCase):
    store=AlertStore(Path(directory)/'a.json');bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400}
    store.observe(bad,now=0);state=store.observe(bad,now=180)
    self.assertTrue(all(r['status']=='PENDING' for r in state['rules']))
+ def test_request_alert_preserves_exact_prometheus_sample_window(self):
+  with tempfile.TemporaryDirectory() as directory:
+   path=Path(directory)/'alerts.json';store=AlertStore(path)
+   bad={'samples':30,'failures':10,'p95':12,'workers':0}
+   for stamp in (300,330,360,390,420):
+    state=store.observe(bad,now=stamp+3,query_at=stamp)
+   firing={event['rule']:event for event in state['events'] if event['status']=='FIRING'}
+   self.assertEqual(firing['slow_requests']['investigation'],{
+       'start':'1970-01-01T00:02:00+00:00','end':'1970-01-01T00:07:00+00:00',
+       'kind':'slow','thresholdSeconds':10,
+   })
+   self.assertEqual(firing['failure_rate']['investigation']['kind'],'failure')
+   self.assertNotIn('investigation',firing['worker_offline'])
+   state=store.observe({},now=453,query_at=450)
+   self.assertNotIn('investigation',state['rules'][1])
+   events=AlertStore(path).snapshot()['events']
+   original=next(event for event in events if event['rule']=='slow_requests' and event['status']=='FIRING')
+   self.assertEqual(original,firing['slow_requests'])
  def test_reference_and_native_queries_share_completed_population_and_original_thresholds(self):
   import yaml
   rules=yaml.safe_load((Path(__file__).resolve().parents[1]/'ops/prometheus/quality-alerts.yml').read_text(encoding='utf-8'))['groups'][0]['rules']
