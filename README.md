@@ -1,27 +1,5 @@
 # 芯链可观测性中心
 
-## 使用与操作手册
-
-在同一浏览器先登录采购助手，再打开中心。助手与中心使用相同的主机名，例如都用 `localhost`。本机启动步骤见[Windows 本机运行](#windows-本机运行)。
-
-### Agent 观测中心
-
-1. 打开 [Agent 观测中心](http://localhost:3002/#overview)，在「先看体验，再定位问题」选择时间范围。点击「首答案 P95」或「全程 P95」，查看相应耗时排序的请求。
-2. 在「最近处理记录」按处理方式、结果或查询编号筛选，点击请求查看处理时间轴。默认可查看本人记录，跨账号查询需要 `diagnostics:view`。
-3. 在「需要关注的变化」或「触发与恢复记录」点击「查看当时请求」，按告警采样时的五分钟窗口查找对应的失败或慢请求。
-
-[完整观测操作与告警排查](https://github.com/LZD88/ChipChain-Procurement-Agent/blob/main/docs/user-guide/README.md#agent-观测中心)
-
-### 评测中心
-
-1. 进入[评测中心](http://localhost:3002/#evaluations)。有 `evaluation:maintain` 权限时，点击「新建评测」，选择采购规则检查和要验证的场景，再点击「开始评测」。
-2. 从「近期评测」打开已结束的运行，在「场景与证据钻取」核对失败原因、预期和实际结果。查看报告需要 `evaluation:view` 或 `evaluation:maintain`。
-3. 展开「查看历次评测趋势」，选择套件、指标和查看次数，再点击图上的数据点打开原报告。
-
-![评测趋势示例。箭头 1 指向指标选择器，箭头 2 指向可打开原报告的趋势点。](https://raw.githubusercontent.com/LZD88/ChipChain-Procurement-Agent/main/docs/user-guide/images/center-trend.png)
-
-[完整评测操作、对比与回归案例](https://github.com/LZD88/ChipChain-Procurement-Agent/blob/main/docs/user-guide/README.md#评测中心)
-
 原生服务通过 `ASSISTANT_URL`（HTTP(S) origin）或 `FRONTEND_PORT` 配置助手链接，默认仍为 3000；`/telemetry/links` 不接收浏览器目标地址，不返回凭据。提示词、诊断与回归报告跨应用链接保留对应证据编号。
 
 新版“每类问题，分别看响应”按处理路径显示包含安全检查的应用 P50/P95、首答案及样本数，并提供本人请求诊断。跨用户查询需要 `diagnostics:view`。阶段可能重叠，旧流式指标不与新口径混算。费用按调用去重并显示用量覆盖率；缺少单价/usage 保持未知。评测中心显示 worker 心跳和队列状态，创建任务网络重试保留同一幂等标识。
@@ -68,6 +46,32 @@ cd ChipSupply-Observability
 `DECISION_DB_PASSWORD`、`EVALUATION_DB_PASSWORD` 和至少 32 字节的
 `MCP_INVOCATION_SIGNING_SECRET`，详见 [本地栈说明](LOCAL-STACK.md)。
 模型密钥和本机 `.env` 不应提交到 Git。OpenSandbox 按环境单独提供服务地址。
+
+## 技术栈
+
+前端使用 HTML、CSS 和 JavaScript，原生服务使用 Python 提供同源代理。观测指标由 Prometheus 提供，评测报告通过采购助手 API 读取，数据存储在 MySQL。
+
+## 使用与操作手册
+
+在同一浏览器先登录采购助手，再打开中心。助手与中心使用相同的主机名，例如都用 `localhost`。本机启动步骤见[Windows 本机运行](#windows-本机运行)。
+
+### Agent 观测中心
+
+1. 打开 [Agent 观测中心](http://localhost:3002/#overview)，在「先看体验，再定位问题」选择时间范围。点击「首答案 P95」或「全程 P95」，查看相应耗时排序的请求。
+2. 在「最近处理记录」按处理方式、结果或查询编号筛选，点击请求查看处理时间轴。默认可查看本人记录，跨账号查询需要 `diagnostics:view`。
+3. 在「需要关注的变化」或「触发与恢复记录」点击「查看当时请求」，按告警采样时的五分钟窗口查找对应的失败或慢请求。
+
+[完整观测操作与告警排查](https://github.com/LZD88/ChipChain-Procurement-Agent/blob/main/docs/user-guide/README.md#agent-观测中心)
+
+### 评测中心
+
+1. 进入[评测中心](http://localhost:3002/#evaluations)。有 `evaluation:maintain` 权限时，点击「新建评测」，选择采购规则检查和要验证的场景，再点击「开始评测」。
+2. 从「近期评测」打开已结束的运行，在「场景与证据钻取」核对失败原因、预期和实际结果。查看报告需要 `evaluation:view` 或 `evaluation:maintain`。
+3. 展开「查看历次评测趋势」，选择套件、指标和查看次数，再点击图上的数据点打开原报告。
+
+![评测趋势示例。箭头 1 指向指标选择器，箭头 2 指向可打开原报告的趋势点。](https://raw.githubusercontent.com/LZD88/ChipChain-Procurement-Agent/main/docs/user-guide/images/center-trend.png)
+
+[完整评测操作、对比与回归案例](https://github.com/LZD88/ChipChain-Procurement-Agent/blob/main/docs/user-guide/README.md#评测中心)
 
 ## 运行
 
