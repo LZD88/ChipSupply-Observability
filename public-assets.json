@@ -4,6 +4,7 @@
   "app.js",
   "quality.mjs",
   "workbench.mjs",
+  "trends.mjs",
   "releases.mjs",
   "diagnostics.mjs",
   "investigation.mjs",

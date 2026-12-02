@@ -9,6 +9,7 @@
   <script type="module" src="/app.js"></script>
   <script type="module" src="/quality.mjs"></script>
   <script type="module" src="/workbench.mjs"></script>
+  <script type="module" src="/trends.mjs"></script>
   <script type="module" src="/releases.mjs"></script>
   <script type="module" src="/diagnostics.mjs"></script>
   <script type="module" src="/alerts.mjs"></script>
@@ -178,6 +179,17 @@
       <div class="wb-run-actions"><span id="wb-progress">请选择一份报告</span><div><button id="wb-cancel" type="button" class="wb-secondary" disabled>取消评测</button><button id="wb-baseline" type="button" class="wb-secondary" disabled>设为比较基线</button><button id="wb-export" type="button" class="wb-secondary" disabled>下载报告</button></div></div>
       <div class="evaluation-notice"><svg class="icon"><use href="#icon-check"/></svg><span>离线评测 / 测试证据<span class="notice-divider">·</span>基于固定场景的验证结果，不代表线上准确率或采购收益。</span></div>
       <section class="panel evaluation-landing"><div class="investigation-heading"><div><span class="eyebrow">RESULTS FIRST</span><h2>这次修改，有没有变好？</h2></div><div class="investigation-actions"><button data-open-workbench="task" class="wb-primary">新建评测</button><button data-open-workbench="experiment" class="wb-secondary">对比方案</button><button data-open-workbench="failures" class="wb-secondary">处理失败案例</button></div></div><div id="evaluation-conclusion" aria-live="polite">选择报告后查看结论。</div><h3>近期评测</h3><div id="evaluation-recent" class="evaluation-recent"></div></section>
+      <details id="evaluation-trend" class="operational-details">
+        <summary>查看历次评测趋势</summary>
+        <div class="trend-controls">
+          <label>测试套件 <select id="trend-suite"><option value="">全部套件</option></select></label>
+          <label>显示指标 <select id="trend-metric"><option value="pass">样本通过率</option><option value="latency">样本耗时 P95</option><option value="cost">主执行估算费用</option></select></label>
+          <label>近期运行 <select id="trend-limit"><option value="5">5 次</option><option value="10">10 次</option><option value="20" selected>20 次</option></select></label>
+          <button class="wb-secondary" type="button" id="trend-refresh">刷新趋势</button>
+        </div>
+        <p id="trend-status" class="diagnostic-note" role="status"></p>
+        <div id="trend-series"></div>
+      </details>
       <details id="workbench-disclosure" class="workbench-disclosure"><summary>创建评测、对比实验与案例处理</summary>      <section id="evaluation-workbench" class="panel evaluation-workbench" aria-label="评测工作台">
         <p id="wb-queue-status" class="wb-message" role="status">正在检查评测执行进程…</p>
         <div class="wb-tabs" role="tablist" aria-label="评测操作">

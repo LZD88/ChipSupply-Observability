@@ -216,3 +216,115 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
   background:#f1faf5;
 }
 .request-alert-context p { margin:0; font-size:13px; }
+
+.trend-controls {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+}
+.trend-controls label {
+  min-width:0;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  font-size:13px;
+  color:#49695a;
+}
+.trend-controls select {
+  min-width:0;
+  max-width:min(250px,55vw);
+  padding:8px;
+  border:1px solid #dce6e1;
+  border-radius:7px;
+  background:#fff;
+  color:inherit;
+  font:inherit;
+}
+.trend-segment {
+  margin:14px 0;
+  padding:14px;
+  border:1px solid #dce6e1;
+  border-radius:9px;
+  background:#f8fbfa;
+}
+.trend-segment h3 {
+  margin:0;
+  font-size:15px;
+  overflow-wrap:anywhere;
+}
+.trend-segment p { margin:6px 0; }
+.trend-boundary {
+  padding:6px 10px;
+  border-left:3px solid #c49a46;
+  background:#fffaec;
+  color:#795924;
+  font-size:12px;
+}
+.trend-chart {
+  max-width:100%;
+  overflow-x:auto;
+  padding:6px 0 8px;
+}
+.trend-plot {
+  position:relative;
+  display:grid;
+  grid-template-columns:repeat(var(--point-count),minmax(0,1fr));
+  min-width:calc(var(--point-count) * 90px);
+  max-width:calc(var(--point-count) * 144px);
+}
+.trend-plot svg {
+  position:absolute;
+  top:26px;
+  width:100%;
+  height:50px;
+  pointer-events:none;
+}
+.trend-plot polyline {
+  fill:none;
+  stroke:#408777;
+  stroke-width:2;
+}
+.trend-point {
+  display:grid;
+  grid-template-rows:26px 50px 22px;
+  align-items:center;
+  min-width:0;
+  padding:0;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:#264c43;
+  font:inherit;
+  cursor:pointer;
+}
+.trend-point:hover { background:#edf5f1; }
+.trend-point:focus-visible { outline:2px solid #398371; outline-offset:-1px; }
+.trend-point strong {
+  font-size:12px;
+  line-height:1.1;
+  overflow-wrap:anywhere;
+}
+.trend-point small { color:#566c63; font-size:12px; }
+.trend-track {
+  align-self:stretch;
+  position:relative;
+  border-bottom:1px solid #d5e5de;
+}
+.trend-marker,.trend-gap {
+  position:absolute;
+  left:50%;
+  transform:translate(-50%,-50%);
+}
+.trend-marker {
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  background:#408777;
+}
+.trend-gap {
+  top:50%;
+  width:22px;
+  border-top:2px dashed #a9bab3;
+}
+.trend-failures { overflow-wrap:anywhere; }

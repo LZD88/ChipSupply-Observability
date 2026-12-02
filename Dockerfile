@@ -5,6 +5,7 @@ COPY styles.css /usr/share/nginx/html/styles.css
 COPY app.js /usr/share/nginx/html/app.js
 COPY quality.mjs /usr/share/nginx/html/quality.mjs
 COPY workbench.mjs /usr/share/nginx/html/workbench.mjs
+COPY trends.mjs /usr/share/nginx/html/trends.mjs
 COPY releases.mjs /usr/share/nginx/html/releases.mjs
 COPY diagnostics.mjs /usr/share/nginx/html/diagnostics.mjs
 COPY investigation.mjs /usr/share/nginx/html/investigation.mjs
