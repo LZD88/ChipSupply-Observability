@@ -198,11 +198,12 @@ function updateRun(value) {
   const active = ['QUEUED', 'RUNNING'].includes(report.status), progress = report.progress || {};
   $('wb-progress').textContent = `${statusPresentation(report.status).label} · 已完成 ${progress.completed ?? report.cases.length} / ${progress.total ?? '—'} 个样本${report.cancelRequestedAt ? ' · 正在取消' : active ? ' · 自动更新中' : ''}`;
   const retriesExhausted = report.status === 'FAILED' && report.aggregate?.reason === 'worker_lease_retry_exhausted';
-  if (retriesExhausted) $('wb-progress').append(' · 执行进程多次中断，请检查后重新运行');
+  if (retriesExhausted) $('wb-progress').append(' · 执行进程多次中断，已停止自动重试');
+  const promptCandidate = report.executionMode === 'prompt-candidate';
+  $('wb-rerun-release').hidden = !retriesExhausted || !promptCandidate;
   const rerun = $('wb-rerun');
-  rerun.hidden = !retriesExhausted || !catalog?.canMaintain;
+  rerun.hidden = !retriesExhausted || promptCandidate || !catalog?.canMaintain;
   rerun.disabled = rerun.hidden || busy;
-  rerun.textContent = report.executionMode === 'prompt-candidate' ? '前往提示词发布重新评测' : '重新运行';
   $('wb-cancel').disabled = !catalog?.canMaintain || !active || !!report.cancelRequestedAt || busy;
   $('wb-baseline').disabled = !catalog?.canMaintain || report.status !== 'COMPLETED' || report.executionMode === 'prompt-candidate' || busy;
   $('wb-export').disabled = false;
@@ -234,10 +235,6 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   $('wb-failure-prev').onclick = () => act(async () => { failurePage = Math.max(1, failurePage - 1); await loadFailures(); });
   $('wb-failure-next').onclick = () => act(async () => { ++failurePage; await loadFailures(); });
   $('wb-rerun').onclick = () => act(async () => {
-    if (report.executionMode === 'prompt-candidate') {
-      window.location.hash = '#releases';
-      return;
-    }
     const result = await api(`/runs/${report.runId}/rerun`, 'POST', {});
     message('已创建新的评测任务，原报告仍可查看。');
     openRun(result.runId);
