@@ -98,7 +98,7 @@ class AlertStore:
                             'start': utc(query_at-REQUEST_WINDOW_SECONDS),
                             'end': utc(query_at),
                             'kind': 'first_answer' if route else 'failure' if key == 'failure_rate' else 'slow',
-                            'thresholdSeconds': rule['threshold'] if key != 'failure_rate' else None,
+                            'thresholdSeconds': rule['threshold'] if rule['unit'] == 'seconds' else None,
                         }
                         if route:
                             state['investigation']['route'] = route

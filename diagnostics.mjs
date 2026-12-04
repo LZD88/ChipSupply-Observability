@@ -47,7 +47,7 @@ export function alertRequestFilters(window) {
   if(window.kind!=='failure'&&(!Number.isFinite(window.thresholdSeconds)||window.thresholdSeconds<=0||window.thresholdSeconds>86400))return null;
   const timeWindow={start:start.toISOString(),end:end.toISOString(),completion_window:'true'};
   if(window.kind==='first_answer'){
-    if(!['standard_quote','lightweight'].includes(window.route))return null;
+    if(typeof window.route!=='string'||!Object.hasOwn(routes,window.route))return null;
     return {...timeWindow,route:window.route,sort:'first_answer'};
   }
   return {
@@ -74,6 +74,7 @@ export function bootDiagnostics() {
   const windowMinutes=()=>{if(alertFilters)return 5;const start=$('request-start').value,end=$('request-end').value;return start?Math.max(1/60,Math.min(10080,((end?new Date(end):new Date())-new Date(start))/60000)):Number($('diagnostic-window').value);};
   function clearAlert() {
     if(!alertFilters)return;
+    if(alertFilters.route)$('request-route-filter').value='';
     alertFilters=null;$('request-alert-context').hidden=true;
     for(const id of ['request-start','request-end','request-outcome','request-sort','request-route-filter'])$(id).disabled=false;
   }
@@ -163,7 +164,10 @@ export function bootDiagnostics() {
     $('request-route-filter').value=filters.route||'';$('request-route-filter').disabled=Boolean(filters.route);
     for(const id of ['request-start','request-end','request-outcome','request-sort'])$(id).disabled=true;
     $('request-alert-context').hidden=false;
-    $('request-alert-text').textContent=`${event.detail.label} · ${new Date(filters.start).toLocaleString()} 至 ${new Date(filters.end).toLocaleString()} · ${filters.route?'有首答的请求，按首答耗时降序':filters.outcome?'失败请求':`全程超过 ${filters.min_duration} 秒的已结束请求`}`;
+    let description=`全程超过 ${filters.min_duration} 秒的已结束请求`;
+    if(filters.outcome)description='失败请求';
+    if(filters.route)description='有首答的请求，按首答耗时降序';
+    $('request-alert-text').textContent=`${event.detail.label} · ${new Date(filters.start).toLocaleString()} 至 ${new Date(filters.end).toLocaleString()} · ${description}`;
     document.querySelectorAll('[data-request-quick]').forEach(button=>button.classList.remove('active'));
     ++detailSequence;$('diagnostic-detail').hidden=true;
     load();metrics();$('request-alert-context').scrollIntoView({behavior:'smooth',block:'start'});

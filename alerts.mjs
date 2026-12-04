@@ -1,7 +1,7 @@
 import {refreshCoordinator} from './refresh.mjs';
 const statuses={UNKNOWN:'数据不足 / 不可用',PENDING:'持续观察中',FIRING:'需要处理',RECOVERING:'恢复观察中',OK:'未触发',RECOVERED:'已恢复'};
 export function alertPresentation(rule){
- const target=rule.route?` · 首答 P95 目标 ≤ ${rule.threshold} 秒`:'';
+ const target=rule.investigation?.kind==='first_answer'||(rule.route&&rule.unit==='seconds')?` · P95 目标 ≤ ${rule.threshold} 秒`:'';
  return `${statuses[rule.status]||rule.status} · ${rule.label}${target} · 持续 ${rule.durationSeconds} 秒${rule.minSamples?'，至少 '+rule.minSamples+' 个样本':''}`;
 }
 function investigationButton(item) {

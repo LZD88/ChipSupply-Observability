@@ -40,5 +40,6 @@ test('first-answer alerts drill down to their own route and answer ordering',()=
       ...window,completion_window:'true',route,sort:'first_answer',
     });
   }
-  assert.equal(alertRequestFilters({...window,kind:'first_answer',route:'sandbox',thresholdSeconds:5}),null);
+  assert.equal(alertRequestFilters({...window,kind:'first_answer',route:'constructor',thresholdSeconds:5}),null);
+  assert.equal(alertRequestFilters({...window,kind:'first_answer',route:'standard_quote'}),null);
 });
