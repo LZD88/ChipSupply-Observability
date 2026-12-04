@@ -19,7 +19,7 @@ function node(tag, text, className) { const n = document.createElement(tag); n.t
 function option(value, text) { const n = node('option', text); n.value = value; return n; }
 function message(text, error = false) { $('wb-message').textContent = text; $('wb-message').classList.toggle('wb-error', error); }
 async function api(path, method = 'GET', body) {
-  const creating = method === 'POST' && (/^\/(tasks|experiments)$/.test(path) || /^\/failures\/[A-Za-z0-9-]+\/replay$/.test(path));
+  const creating = method === 'POST' && (/^\/(tasks|experiments)$/.test(path) || /^\/(?:failures\/[A-Za-z0-9-]+\/replay|runs\/[A-Za-z0-9-]+\/rerun)$/.test(path));
   const attempt = creating ? creationToken(path,body) : null;
   const response = await readFetch(`/api/evaluations${path}`, { method, credentials: 'same-origin', cache: 'no-store',
     headers: { Accept: 'application/json', ...(method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Requested-With': 'DeepAgent' }), ...(attempt ? {'Idempotency-Key':attempt.key} : {}) },
@@ -197,6 +197,12 @@ function updateRun(value) {
   report = value;
   const active = ['QUEUED', 'RUNNING'].includes(report.status), progress = report.progress || {};
   $('wb-progress').textContent = `${statusPresentation(report.status).label} · 已完成 ${progress.completed ?? report.cases.length} / ${progress.total ?? '—'} 个样本${report.cancelRequestedAt ? ' · 正在取消' : active ? ' · 自动更新中' : ''}`;
+  const retriesExhausted = report.status === 'FAILED' && report.aggregate?.reason === 'worker_lease_retry_exhausted';
+  if (retriesExhausted) $('wb-progress').append(' · 执行进程多次中断，请检查后重新运行');
+  const rerun = $('wb-rerun');
+  rerun.hidden = !retriesExhausted || !catalog?.canMaintain;
+  rerun.disabled = rerun.hidden || busy;
+  rerun.textContent = report.executionMode === 'prompt-candidate' ? '前往提示词发布重新评测' : '重新运行';
   $('wb-cancel').disabled = !catalog?.canMaintain || !active || !!report.cancelRequestedAt || busy;
   $('wb-baseline').disabled = !catalog?.canMaintain || report.status !== 'COMPLETED' || report.executionMode === 'prompt-candidate' || busy;
   $('wb-export').disabled = false;
@@ -227,6 +233,16 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   $('wb-online-form').onsubmit = event => { event.preventDefault(); act(async () => { const requestId = $('wb-online-source').value; if (!requestId) throw new Error('请选择一条线上失败请求'); const scenarioId = $('wb-online-template').value; await api('/online-failures/capture', 'POST', { requestId, scenarioId, title: `线上失败回归 · ${names[scenarioId] || scenarioId}` }); message('原问题已保存，可选择修复后的版本重跑。回放使用固定测试数据。'); await loadFailures(); }); };
   $('wb-failure-prev').onclick = () => act(async () => { failurePage = Math.max(1, failurePage - 1); await loadFailures(); });
   $('wb-failure-next').onclick = () => act(async () => { ++failurePage; await loadFailures(); });
+  $('wb-rerun').onclick = () => act(async () => {
+    if (report.executionMode === 'prompt-candidate') {
+      window.location.hash = '#releases';
+      return;
+    }
+    const result = await api(`/runs/${report.runId}/rerun`, 'POST', {});
+    message('已创建新的评测任务，原报告仍可查看。');
+    openRun(result.runId);
+    if (result.experimentId) await loadExperiments();
+  });
   $('wb-cancel').onclick = () => act(async () => { await api(`/runs/${report.runId}/cancel`, 'POST', {}); message('已请求取消。已产生的结果会保留，取消后的报告不能设置基线。'); openRun(report.runId); });
   $('wb-baseline').onclick = () => act(async () => { await api('/baselines', 'PUT', { runId: report.runId, suiteId: report.suiteId, executionMode: report.executionMode }); message('已设为比较基线，后续相同场景的报告会自动对照。'); openRun(report.runId); });
   $('wb-export').onclick = () => { const link = document.createElement('a'); link.href = `/api/evaluations/runs/${report.runId}/export`; link.download = `evaluation-${report.runId}.json`; link.click(); };

@@ -28,7 +28,7 @@ class WorkbenchProxyTests(unittest.TestCase):
         opener = build_opener(ProxyHandler({}))
         with running(WritableAgent) as upstream:
             with running(partial(DashboardHandler, prometheus_url='http://127.0.0.1:1', agent_api_url=upstream)) as dashboard:
-                for method, path in [('POST', '/tasks'), ('POST', '/experiments'), ('POST', '/failures'), ('POST', '/online-failures/capture'), ('POST', '/failures/id/replay'), ('POST', '/runs/id/cancel'), ('PUT', '/baselines'),('PUT','/failures/id/triage'),('PUT','/runs/id/cases/scenario/1/review')]:
+                for method, path in [('POST', '/tasks'), ('POST', '/experiments'), ('POST', '/failures'), ('POST', '/online-failures/capture'), ('POST', '/failures/id/replay'), ('POST', '/runs/id/cancel'), ('POST', '/runs/id/rerun'), ('PUT', '/baselines'),('PUT','/failures/id/triage'),('PUT','/runs/id/cases/scenario/1/review')]:
                     request = Request(dashboard + '/api/evaluations' + path, data=b'{"test":1}', method=method,
                         headers={'Cookie': 'deepagent_session=opaque', 'X-Requested-With': 'DeepAgent', 'Idempotency-Key':'retry-identity'})
                     with opener.open(request) as response:

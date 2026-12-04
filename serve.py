@@ -222,7 +222,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        allowed = ((self.command == "POST" and re.fullmatch(r"/api/evaluations/(?:tasks|experiments|failures|online-failures/capture|runs/[A-Za-z0-9-]{1,36}/cancel|failures/[A-Za-z0-9-]{1,36}/replay|feedback/[a-f0-9-]{36}/import)", path))
+        allowed = ((self.command == "POST" and re.fullmatch(r"/api/evaluations/(?:tasks|experiments|failures|online-failures/capture|runs/[A-Za-z0-9-]{1,36}/(?:cancel|rerun)|failures/[A-Za-z0-9-]{1,36}/replay|feedback/[a-f0-9-]{36}/import)", path))
                    or (self.command == "PUT" and (path == "/api/evaluations/baselines" or re.fullmatch(r"/api/evaluations/(?:failures/[A-Za-z0-9-]{1,36}/triage|runs/[A-Za-z0-9-]{1,36}/cases/[A-Za-z0-9_-]{1,64}/[0-9]{1,2}/review|feedback/[a-f0-9-]{36}/review|governance/[a-z0-9][a-z0-9_-]{1,63}/[0-9]{1,6})",path))))
         if allowed:
             try:
