@@ -95,6 +95,68 @@ tests:
       - eval_time: 8m
         alertname: AgentSlowRequestsSustained
         exp_alerts: []
+  - name: quote-first-answer-slow-while-overall-healthy
+    interval: 30s
+    input_series:
+      - series: 'agent_application_duration_v2_seconds_count{status="success"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="1"}'
+        values: '0+97x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="20"}'
+        values: '0+100x30'
+      - series: 'agent_application_duration_v2_seconds_bucket{status="success",le="+Inf"}'
+        values: '0+100x30'
+      - series: 'agent_answer_first_v2_seconds_count{route="standard_quote"}'
+        values: '0+2x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="standard_quote",le="5"}'
+        values: '0+0x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="standard_quote",le="10"}'
+        values: '0+2x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="standard_quote",le="+Inf"}'
+        values: '0+2x30'
+      - series: 'agent_answer_first_v2_seconds_count{route="lightweight"}'
+        values: '0+1x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="lightweight",le="10"}'
+        values: '0+0x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="lightweight",le="20"}'
+        values: '0+1x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="lightweight",le="+Inf"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AgentStandardQuoteFirstAnswerSlow
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AgentStandardQuoteFirstAnswerSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, route: standard_quote}
+            exp_annotations: {summary: "Standard quote first-answer P95 above 5 seconds with at least 20 first answers"}
+      - eval_time: 8m
+        alertname: AgentLightweightFirstAnswerSlow
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AgentSlowRequestsSustained
+        exp_alerts: []
+  - name: sustained-lightweight-first-answer-slow
+    interval: 30s
+    input_series:
+      - series: 'agent_answer_first_v2_seconds_count{route="lightweight"}'
+        values: '0+5x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="lightweight",le="10"}'
+        values: '0+0x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="lightweight",le="20"}'
+        values: '0+5x30'
+      - series: 'agent_answer_first_v2_seconds_bucket{route="lightweight",le="+Inf"}'
+        values: '0+5x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AgentLightweightFirstAnswerSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, route: lightweight}
+            exp_annotations: {summary: "Lightweight first-answer P95 above 10 seconds with at least 20 first answers"}
+      - eval_time: 8m
+        alertname: AgentStandardQuoteFirstAnswerSlow
+        exp_alerts: []
   - name: historical-missing-usage-is-outside-the-selected-window
     interval: 30s
     input_series:

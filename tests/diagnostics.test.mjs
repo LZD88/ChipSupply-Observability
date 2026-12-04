@@ -33,3 +33,12 @@ test('alert drilldowns freeze the exact completed sample window without implicit
   assert.equal(alertRequestFilters({...window,kind:'worker_offline'}),null);
   assert.equal(alertRequestFilters({...window,end:'2026-12-02T09:05:00Z',kind:'failure'}),null);
 });
+test('first-answer alerts drill down to their own route and answer ordering',()=>{
+  const window={start:'2026-12-02T09:00:23.000Z',end:'2026-12-02T09:05:23.000Z'};
+  for(const [route,thresholdSeconds] of [['standard_quote',5],['lightweight',10]]){
+    assert.deepEqual(alertRequestFilters({...window,kind:'first_answer',route,thresholdSeconds}),{
+      ...window,completion_window:'true',route,sort:'first_answer',
+    });
+  }
+  assert.equal(alertRequestFilters({...window,kind:'first_answer',route:'sandbox',thresholdSeconds:5}),null);
+});

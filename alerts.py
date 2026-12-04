@@ -22,7 +22,23 @@ RULES = {
     'worker_offline':{'label':'评测执行进程离线','threshold':1,'durationSeconds':60,'minSamples':None,'unit':'workers'},
     'queue_wait':{'label':'评测排队等待过长','threshold':300,'durationSeconds':120,'minSamples':None,'unit':'seconds'},
 }
-REQUEST_RULES = {"failure_rate", "slow_requests"}
+FIRST_ANSWER_RULES = {
+    'standard_quote_first_answer': {
+        'route': 'standard_quote', 'label': '标准采购比价首答偏慢', 'threshold': 5,
+        'durationSeconds': 120, 'minSamples': 20, 'unit': 'seconds',
+    },
+    'lightweight_first_answer': {
+        'route': 'lightweight', 'label': '轻量查询首答偏慢', 'threshold': 10,
+        'durationSeconds': 120, 'minSamples': 20, 'unit': 'seconds',
+    },
+}
+RULES.update(FIRST_ANSWER_RULES)
+for key, rule in FIRST_ANSWER_RULES.items():
+    selector = '{route="' + rule['route'] + '"}[5m]'
+    QUERIES[f'{key}_samples'] = f'sum(increase(agent_answer_first_v2_seconds_count{selector}))'
+    QUERIES[key] = f'histogram_quantile(0.95,sum by(le)(rate(agent_answer_first_v2_seconds_bucket{selector})))'
+
+REQUEST_RULES = {"failure_rate", "slow_requests", *FIRST_ANSWER_RULES}
 REQUEST_WINDOW_SECONDS = 300
 
 def utc(stamp): return datetime.fromtimestamp(stamp,timezone.utc).isoformat()
@@ -44,12 +60,19 @@ class AlertStore:
         now=time.time() if now is None else now
         query_at=now if query_at is None else query_at
         with self.lock:
-            samples=values.get('samples');self.sampled_at=utc(now)
+            total_samples=values.get('samples');self.sampled_at=utc(now)
+            failures=values.get('failures')
+            failure_rate=failures/total_samples if finite(total_samples) and total_samples>0 and finite(failures) else None
+            overall_values={
+                'failure_rate':failure_rate,'slow_requests':values.get('p95'),
+                'worker_offline':values.get('workers'),'queue_wait':values.get('waiting'),
+            }
             gap=self.last_observed is not None and (now-self.last_observed>65 or now<self.last_observed)
             self.last_observed=now
             for key,rule in self.rules.items():
-                value=({'failure_rate':values.get('failures')/samples if finite(samples) and samples>0 and finite(values.get('failures')) else None,
-                        'slow_requests':values.get('p95'),'worker_offline':values.get('workers'),'queue_wait':values.get('waiting')})[key]
+                route=rule.get('route')
+                samples=values.get(f'{key}_samples') if route else total_samples
+                value=values.get(key) if route else overall_values[key]
                 sufficient=finite(value) and (rule['minSamples'] is None or finite(samples) and samples>=rule['minSamples'])
                 previous=self.states.get(key,{'status':'UNKNOWN','pendingSince':None,'active':False})
                 state={**previous,'value':value if finite(value) else None,'samples':samples if finite(samples) else None,'sampledAt':utc(now)}
@@ -74,9 +97,11 @@ class AlertStore:
                         state['investigation'] = {
                             'start': utc(query_at-REQUEST_WINDOW_SECONDS),
                             'end': utc(query_at),
-                            'kind': 'failure' if key == 'failure_rate' else 'slow',
-                            'thresholdSeconds': rule['threshold'] if key == 'slow_requests' else None,
+                            'kind': 'first_answer' if route else 'failure' if key == 'failure_rate' else 'slow',
+                            'thresholdSeconds': rule['threshold'] if key != 'failure_rate' else None,
                         }
+                        if route:
+                            state['investigation']['route'] = route
                 if state['status']!=previous['status']:
                     transition='RECOVERED' if previous.get('active') and not state.get('active') and state['status']=='OK' else state['status']
                     event={'rule':key,'label':rule['label'],'status':transition,'at':utc(now),'value':state['value'],'samples':state['samples']}

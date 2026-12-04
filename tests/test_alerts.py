@@ -8,15 +8,18 @@ class AlertTests(unittest.TestCase):
  def test_samples_duration_unknown_recovery_and_restart(self):
   with tempfile.TemporaryDirectory() as directory:
    store=AlertStore(Path(directory)/'alerts.json')
-   bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400}
+   bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400,
+        'standard_quote_first_answer':6,'standard_quote_first_answer_samples':20,
+        'lightweight_first_answer':11,'lightweight_first_answer_samples':20}
    state=store.observe(bad,now=0);self.assertEqual(state['rules'][0]['status'],'PENDING')
    for stamp in (30,60,90,120):state=store.observe(bad,now=stamp)
    self.assertTrue(all(r['status']=='FIRING' for r in state['rules']))
    state=store.observe({},now=130);self.assertTrue(all(r['status']=='UNKNOWN' for r in state['rules']));self.assertFalse(any(e['status']=='RECOVERED' for e in state['events']))
-   healthy={'samples':30,'failures':0,'p95':1,'workers':1,'waiting':0}
+   healthy={**bad,'failures':0,'p95':1,'workers':1,'waiting':0,
+            'standard_quote_first_answer':1,'lightweight_first_answer':1}
    state=store.observe(healthy,now=140);self.assertEqual(state['rules'][0]['status'],'RECOVERING')
    for stamp in (170,200,230,260):state=store.observe(healthy,now=stamp)
-   self.assertTrue(all(r['status']=='OK' for r in state['rules']));self.assertEqual(sum(e['status']=='RECOVERED' for e in state['events']),4)
+   self.assertTrue(all(r['status']=='OK' for r in state['rules']));self.assertEqual(sum(e['status']=='RECOVERED' for e in state['events']),len(state['rules']))
    again=AlertStore(Path(directory)/'alerts.json');self.assertTrue(all(r['status']=='UNKNOWN' for r in again.snapshot()['rules']));self.assertGreater(len(again.snapshot()['events']),0)
  def test_low_samples_and_failure_do_not_claim_health(self):
   with tempfile.TemporaryDirectory() as directory:
@@ -31,8 +34,11 @@ class AlertTests(unittest.TestCase):
  def test_gaps_do_not_count_as_continuous_breach(self):
   with tempfile.TemporaryDirectory() as directory:
    store=AlertStore(Path(directory)/'a.json');bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400}
-   store.observe(bad,now=0);state=store.observe(bad,now=180)
-   self.assertTrue(all(r['status']=='PENDING' for r in state['rules']))
+   initial=store.observe(bad,now=0)
+   state=store.observe(bad,now=180)
+   self.assertEqual({r['id']:r['status'] for r in state['rules']},
+                    {r['id']:r['status'] for r in initial['rules']})
+   self.assertEqual(next(r for r in state['rules'] if r['id']=='slow_requests')['status'],'PENDING')
  def test_request_alert_preserves_exact_prometheus_sample_window(self):
   with tempfile.TemporaryDirectory() as directory:
    path=Path(directory)/'alerts.json';store=AlertStore(path)
@@ -51,6 +57,37 @@ class AlertTests(unittest.TestCase):
    events=AlertStore(path).snapshot()['events']
    original=next(event for event in events if event['rule']=='slow_requests' and event['status']=='FIRING')
    self.assertEqual(original,firing['slow_requests'])
+ def test_first_answer_alerts_use_each_routes_samples_and_window(self):
+  with tempfile.TemporaryDirectory() as directory:
+   store=AlertStore(Path(directory)/'alerts.json')
+   quote='standard_quote_first_answer'
+   lightweight='lightweight_first_answer'
+   values={'samples':100,'p95':2,quote:7,quote+'_samples':20,
+           lightweight:11,lightweight+'_samples':19}
+   def observe(stamp):
+    result=store.observe(values,now=stamp+3,query_at=stamp)
+    return {r['id']:r for r in result['rules']},result['events']
+   for stamp in (300,330,360,390):
+    rules,_=observe(stamp)
+    self.assertEqual(rules[quote]['status'],'PENDING')
+   rules,events=observe(420)
+   self.assertEqual(rules['slow_requests']['status'],'OK')
+   self.assertEqual(rules[lightweight]['status'],'UNKNOWN')
+   self.assertEqual(rules[quote]['status'],'FIRING')
+   fired=next(event for event in events if event['rule']==quote and event['status']=='FIRING')
+   self.assertEqual(fired['investigation'],{
+       'start':'1970-01-01T00:02:00+00:00','end':'1970-01-01T00:07:00+00:00',
+       'kind':'first_answer','route':'standard_quote','thresholdSeconds':5,
+   })
+   values.pop(quote)
+   values[lightweight+'_samples']=20
+   for stamp in (450,480,510,540,570):
+    rules,events=observe(stamp)
+   self.assertEqual(rules[lightweight]['status'],'FIRING')
+   self.assertEqual(rules[lightweight]['investigation']['route'],'lightweight')
+   self.assertEqual(rules[quote]['status'],'UNKNOWN')
+   self.assertTrue(rules[quote]['active'])
+   self.assertFalse(any(event['rule']==quote and event['status']=='RECOVERED' for event in events))
  def test_reference_and_native_queries_share_completed_population_and_original_thresholds(self):
   import yaml
   rules=yaml.safe_load((Path(__file__).resolve().parents[1]/'ops/prometheus/quality-alerts.yml').read_text(encoding='utf-8'))['groups'][0]['rules']

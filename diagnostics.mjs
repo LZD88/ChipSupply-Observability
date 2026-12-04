@@ -41,12 +41,17 @@ export function coverageLabel({known,missing,partial,unavailable}) {
   return `${usage} · ${count(partial)} 次请求费用不完整 · ${count(unavailable)} 次费用未知。窗口内计数器增量为 Prometheus 估算；缺单价或用量时费用未知，已知小计不等于完整总额。`;
 }
 export function alertRequestFilters(window) {
-  if(!window||typeof window.start!=='string'||typeof window.end!=='string'||!['failure','slow'].includes(window.kind))return null;
+  if(!window||typeof window.start!=='string'||typeof window.end!=='string'||!['failure','slow','first_answer'].includes(window.kind))return null;
   const start=new Date(window.start),end=new Date(window.end);
   if(end.getTime()-start.getTime()!==300000)return null;
-  if(window.kind==='slow'&&(!Number.isFinite(window.thresholdSeconds)||window.thresholdSeconds<=0||window.thresholdSeconds>86400))return null;
+  if(window.kind!=='failure'&&(!Number.isFinite(window.thresholdSeconds)||window.thresholdSeconds<=0||window.thresholdSeconds>86400))return null;
+  const timeWindow={start:start.toISOString(),end:end.toISOString(),completion_window:'true'};
+  if(window.kind==='first_answer'){
+    if(!['standard_quote','lightweight'].includes(window.route))return null;
+    return {...timeWindow,route:window.route,sort:'first_answer'};
+  }
   return {
-    start:start.toISOString(),end:end.toISOString(),completion_window:'true',completed_only:'true',
+    ...timeWindow,completed_only:'true',
     sort:window.kind==='slow'?'slowest':'recent',
     ...(window.kind==='failure'?{outcome:'failure'}:{
       min_duration:String(window.thresholdSeconds),min_duration_exclusive:'true',
@@ -70,7 +75,7 @@ export function bootDiagnostics() {
   function clearAlert() {
     if(!alertFilters)return;
     alertFilters=null;$('request-alert-context').hidden=true;
-    for(const id of ['request-start','request-end','request-outcome','request-sort'])$(id).disabled=false;
+    for(const id of ['request-start','request-end','request-outcome','request-sort','request-route-filter'])$(id).disabled=false;
   }
   function resetFilters() {
     clearAlert();$('request-filter-form').reset();$('request-route-filter').value='';quick='all';page=1;
@@ -88,7 +93,7 @@ export function bootDiagnostics() {
 
       });
       $('route-diagnostics').replaceChildren(...cards);
-      cards.forEach((card,index)=>{card.tabIndex=0;card.setAttribute('role','button');card.title='查看此路径请求';const go=()=>{$('request-route-filter').value=['',...Object.keys(routes)][index];page=1;load();$('request-diagnostic-list').scrollIntoView({behavior:'smooth'});};card.onclick=go;card.onkeydown=e=>{if(e.key==='Enter')go();};});
+      cards.forEach((card,index)=>{card.tabIndex=0;card.setAttribute('role','button');card.title='查看此路径请求';const go=()=>{if(alertFilters?.route)clearAlert();$('request-route-filter').value=['',...Object.keys(routes)][index];page=1;load();$('request-diagnostic-list').scrollIntoView({behavior:'smooth'});};card.onclick=go;card.onkeydown=e=>{if(e.key==='Enter')go();};});
       const values=['count','success','answer','p95'].map(key=>metricNumber(data[key]));
       $('request-overview').replaceChildren(...['请求量','完成成功率','首答案 P95','全程 P95'].map((label,i)=>{const item=node('button',null,'request-overview-card');item.type='button';const value=values[i];item.append(node('span',label),node('strong',value==null?'未采集':i===0?'约 '+value.toFixed(1):i===1?(value*100).toFixed(1)+'%':seconds(value)));item.onclick=()=>applyQuick(['all','failure','first_answer','duration'][i]);return item;}));
       const [known,missing,partial,unavailable]=['known','missing','partial','unavailable'].map(key=>metricNumber(data[key]));
@@ -155,9 +160,10 @@ export function bootDiagnostics() {
     resetFilters();alertFilters=filters;
     $('request-start').value=localDateInput(filters.start);$('request-end').value=localDateInput(filters.end);
     $('request-outcome').value=filters.outcome||'';$('request-sort').value=filters.sort;
+    $('request-route-filter').value=filters.route||'';$('request-route-filter').disabled=Boolean(filters.route);
     for(const id of ['request-start','request-end','request-outcome','request-sort'])$(id).disabled=true;
     $('request-alert-context').hidden=false;
-    $('request-alert-text').textContent=`${event.detail.label} · ${new Date(filters.start).toLocaleString()} 至 ${new Date(filters.end).toLocaleString()} · ${filters.outcome?'失败请求':`全程超过 ${filters.min_duration} 秒的已结束请求`}`;
+    $('request-alert-text').textContent=`${event.detail.label} · ${new Date(filters.start).toLocaleString()} 至 ${new Date(filters.end).toLocaleString()} · ${filters.route?'有首答的请求，按首答耗时降序':filters.outcome?'失败请求':`全程超过 ${filters.min_duration} 秒的已结束请求`}`;
     document.querySelectorAll('[data-request-quick]').forEach(button=>button.classList.remove('active'));
     ++detailSequence;$('diagnostic-detail').hidden=true;
     load();metrics();$('request-alert-context').scrollIntoView({behavior:'smooth',block:'start'});
