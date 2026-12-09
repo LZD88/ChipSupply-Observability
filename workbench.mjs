@@ -34,11 +34,13 @@ async function loadQueue() {
   const host = $('wb-queue-status'); if (!host) return;
   try {
     const data = await api('/queue');
-    const queued = Object.values(data.modes).reduce((n,m)=>n+m.queued,0);
-    const running = Object.values(data.modes).reduce((n,m)=>n+m.running,0);
+    const modes = Object.values(data.modes);
+    const queued = modes.reduce((n,m)=>n+m.queued,0);
+    const waitingRetry = modes.reduce((n,m)=>n+(m.waitingRetry ?? 0),0);
+    const running = modes.reduce((n,m)=>n+m.running,0);
     const workers = data.workers.filter(w=>w.online).length;
-    const wait = Math.max(0,...Object.values(data.modes).map(m=>m.oldestWaitingSeconds));
-    host.textContent = `${workers ? `执行进程在线 ${workers} 个` : '暂无可用执行进程，任务会保留排队'} · 排队 ${queued} · 执行中 ${running} · 最早任务已等待 ${wait} 秒。心跳每 10 秒更新，45 秒未更新视为离线。`;
+    const wait = Math.max(0,...modes.map(m=>m.oldestWaitingSeconds ?? 0));
+    host.textContent = `${workers ? `执行进程在线 ${workers} 个` : '暂无可用执行进程'} · 待领取 ${queued} · 等待重试 ${waitingRetry} · 执行中 ${running}${queued ? ` · 最早可领取任务已等待 ${wait} 秒` : ''}`;
     host.classList.toggle('wb-error',!workers);
   } catch (error) { host.textContent = `执行进程状态未获取：${error.message}`; }
 }
@@ -193,10 +195,30 @@ async function loadFailures() {
   if (!data.items.length) host.append(node('p', '还没有保存失败案例。展开下方失败场景，点击“保存为回归案例”。', 'wb-muted'));
   $('wb-failure-page').textContent = `第 ${failurePage} 页`; $('wb-failure-prev').disabled = failurePage === 1; $('wb-failure-next').disabled = data.items.length < 10;
 }
+export function runProgressLabel(report) {
+  const progress = report.progress || {};
+  const active = ['QUEUED', 'RUNNING'].includes(report.status);
+  const status = report.waitingRetry ? '等待重试' : statusPresentation(report.status).label;
+  const text = [status, `本轮已完成 ${progress.completed ?? report.cases?.length ?? 0} / ${progress.total ?? '—'} 个样本`];
+  if (report.waitingRetry && report.retryNotBefore) {
+    const retryAt = new Date(report.retryNotBefore);
+    if (Number.isFinite(retryAt.getTime())) text.push(`最早重试时间 ${retryAt.toLocaleString()}`);
+  }
+  if (report.previousAttempt) {
+    const prior = report.previousAttempt;
+    const interruptions = report.aggregate?.leaseExpirations ?? prior.leaseExpirations;
+    if (Number.isInteger(interruptions)) text.push(`累计中断 ${interruptions} 次`);
+    if (Number.isInteger(prior.completedSamples)) text.push(`上轮完成 ${prior.completedSamples} 个样本`);
+  }
+  if (report.cancelRequestedAt && active) text.push('正在取消');
+  else if (active) text.push('自动更新中');
+  return text.join(' · ');
+}
+
 function updateRun(value) {
   report = value;
-  const active = ['QUEUED', 'RUNNING'].includes(report.status), progress = report.progress || {};
-  $('wb-progress').textContent = `${statusPresentation(report.status).label} · 已完成 ${progress.completed ?? report.cases.length} / ${progress.total ?? '—'} 个样本${report.cancelRequestedAt ? ' · 正在取消' : active ? ' · 自动更新中' : ''}`;
+  const active = ['QUEUED', 'RUNNING'].includes(report.status);
+  $('wb-progress').textContent = runProgressLabel(report);
   const retriesExhausted = report.status === 'FAILED' && report.aggregate?.reason === 'worker_lease_retry_exhausted';
   if (retriesExhausted) $('wb-progress').append(' · 执行进程多次中断，已停止自动重试');
   const promptCandidate = report.executionMode === 'prompt-candidate';
