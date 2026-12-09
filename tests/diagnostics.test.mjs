@@ -42,4 +42,7 @@ test('first-answer alerts drill down to their own route and answer ordering',()=
   }
   assert.equal(alertRequestFilters({...window,kind:'first_answer',route:'constructor',thresholdSeconds:5}),null);
   assert.equal(alertRequestFilters({...window,kind:'first_answer',route:'standard_quote'}),null);
+  assert.deepEqual(alertRequestFilters({...window,kind:'first_answer_target',route:'standard_quote',thresholdSeconds:5}),{
+    ...window,completion_window:'true',route:'standard_quote',first_answer_missed:'true',
+  });
 });

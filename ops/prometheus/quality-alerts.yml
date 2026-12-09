@@ -32,6 +32,15 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "No evaluation worker heartbeat is online"}
+      - alert: AgentFirstAnswerTargetMissed
+        expr: >-
+          ((sum by (route) (increase(agent_first_answer_target_total{route=~"standard_quote|lightweight",result="met"}[5m]))
+            or 0 * sum by (route) (increase(agent_first_answer_target_total{route=~"standard_quote|lightweight"}[5m])))
+           / sum by (route) (increase(agent_first_answer_target_total{route=~"standard_quote|lightweight"}[5m]))) < 0.95
+          and (sum by (route) (increase(agent_first_answer_target_total{route=~"standard_quote|lightweight"}[5m])) >= 20)
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "First-answer target met by fewer than 95% of at least 20 completed requests"}
       - alert: EvaluationQueueWaiting
         expr: max(agent_evaluation_queue_oldest_seconds) > 300
         for: 2m

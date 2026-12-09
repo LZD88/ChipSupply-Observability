@@ -10,13 +10,16 @@ class AlertTests(unittest.TestCase):
    store=AlertStore(Path(directory)/'alerts.json')
    bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400,
         'standard_quote_first_answer':6,'standard_quote_first_answer_samples':20,
-        'lightweight_first_answer':11,'lightweight_first_answer_samples':20}
+        'lightweight_first_answer':11,'lightweight_first_answer_samples':20,
+        'standard_quote_first_answer_target':.8,'standard_quote_first_answer_target_samples':30,
+        'lightweight_first_answer_target':.8,'lightweight_first_answer_target_samples':30}
    state=store.observe(bad,now=0);self.assertEqual(state['rules'][0]['status'],'PENDING')
    for stamp in (30,60,90,120):state=store.observe(bad,now=stamp)
    self.assertTrue(all(r['status']=='FIRING' for r in state['rules']))
    state=store.observe({},now=130);self.assertTrue(all(r['status']=='UNKNOWN' for r in state['rules']));self.assertFalse(any(e['status']=='RECOVERED' for e in state['events']))
    healthy={**bad,'failures':0,'p95':1,'workers':1,'waiting':0,
-            'standard_quote_first_answer':1,'lightweight_first_answer':1}
+            'standard_quote_first_answer':1,'lightweight_first_answer':1,
+            'standard_quote_first_answer_target':1,'lightweight_first_answer_target':1}
    state=store.observe(healthy,now=140);self.assertEqual(state['rules'][0]['status'],'RECOVERING')
    for stamp in (170,200,230,260):state=store.observe(healthy,now=stamp)
    self.assertTrue(all(r['status']=='OK' for r in state['rules']));self.assertEqual(sum(e['status']=='RECOVERED' for e in state['events']),len(state['rules']))
@@ -88,6 +91,21 @@ class AlertTests(unittest.TestCase):
    self.assertEqual(rules[quote]['status'],'UNKNOWN')
    self.assertTrue(rules[quote]['active'])
    self.assertFalse(any(event['rule']==quote and event['status']=='RECOVERED' for event in events))
+ def test_first_answer_target_fires_for_no_answer_even_when_p95_is_fast(self):
+  with tempfile.TemporaryDirectory() as directory:
+   store=AlertStore(Path(directory)/'a.json')
+   quote='standard_quote_first_answer'
+   light='lightweight_first_answer'
+   values={quote:4, quote+'_samples':20, quote+'_target':20/30, quote+'_target_samples':30,
+           light+'_target':1, light+'_target_samples':20}
+   for stamp in (300,330,360,390,420):
+    result=store.observe(values,now=stamp)
+   rules={rule['id']:rule for rule in result['rules']}
+   self.assertEqual(rules[quote]['status'],'OK')
+   self.assertEqual(rules[light+'_target']['status'],'OK')
+   self.assertEqual(rules[quote+'_target']['status'],'FIRING')
+   self.assertEqual(rules[quote+'_target']['investigation']['kind'],'first_answer_target')
+
  def test_reference_and_native_queries_share_completed_population_and_original_thresholds(self):
   import yaml
   rules=yaml.safe_load((Path(__file__).resolve().parents[1]/'ops/prometheus/quality-alerts.yml').read_text(encoding='utf-8'))['groups'][0]['rules']

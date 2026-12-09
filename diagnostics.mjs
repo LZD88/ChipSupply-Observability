@@ -3,6 +3,7 @@ import {queryBatch,metricNumber} from './prometheus.mjs';
 import {latestRefresh,refreshCoordinator} from './refresh.mjs';
 const routes = {direct:'固定安全回复',lightweight:'简单问答与查询',standard_quote:'标准采购比价',sandbox:'复杂采购与沙箱',resume:'继续审批流程',unclassified:'安全检查阶段'};
 const outcomes = {success:'已完成',failure:'处理失败',rejected:'未通过检查',interrupted:'等待确认',cancelled:'已停止'};
+const firstAnswerTargets = {standard_quote: 5, lightweight: 10};
 export function routeQueries(route,minutes=5) {
   minutes=Number.isFinite(Number(minutes))&&Number(minutes)>=.016&&Number(minutes)<=10080?Number(minutes):5;
   const selector = route ? `{route="${route}"}` : '';
@@ -24,11 +25,14 @@ const node = (tag,text,className) => {const el=document.createElement(tag);el.te
 const seconds = n => n == null ? '未采集' : n < 1 ? `${Math.round(n*1000)} ms` : `${n.toFixed(2)} 秒`;
 export function diagnosticQueries(minutes) {
   const range=`${Math.ceil(minutes*60)}s`,overall=routeQueries('',minutes);
+  const targetSamples=`sum by (route) (increase(agent_first_answer_target_total[${range}]))`;
+  const targetMet=`sum by (route) (increase(agent_first_answer_target_total{result="met"}[${range}]))`;
   return {...overall,
     route_count:`sum by (route) (increase(agent_application_duration_v2_seconds_count[${range}]))`,
     route_p50:`histogram_quantile(0.5, sum by (le,route) (rate(agent_application_duration_v2_seconds_bucket[${range}])))`,
     route_p95:`histogram_quantile(0.95, sum by (le,route) (rate(agent_application_duration_v2_seconds_bucket[${range}])))`,
     route_answer:`histogram_quantile(0.95, sum by (le,route) (rate(agent_answer_first_v2_seconds_bucket[${range}])))`,
+    route_answer_target:`(${targetMet} or 0 * ${targetSamples}) / ${targetSamples}`,
     success:`sum(increase(agent_application_duration_v2_seconds_count{status="success"}[${range}])) / sum(increase(agent_application_duration_v2_seconds_count{status=~"success|failure"}[${range}]))`,
     known:`sum(increase(agent_model_calls_v2_total{coverage="known"}[${range}]))`,missing:`sum(increase(agent_model_calls_v2_total{coverage="missing"}[${range}]))`,
     partial:`sum(increase(agent_model_cost_coverage_v2_total{state="partial"}[${range}]))`,unavailable:`sum(increase(agent_model_cost_coverage_v2_total{state="unavailable"}[${range}]))`};
@@ -41,7 +45,7 @@ export function coverageLabel({known,missing,partial,unavailable}) {
   return `${usage} · ${count(partial)} 次请求费用不完整 · ${count(unavailable)} 次费用未知。窗口内计数器增量为 Prometheus 估算；缺单价或用量时费用未知，已知小计不等于完整总额。`;
 }
 export function alertRequestFilters(window) {
-  if(!window||typeof window.start!=='string'||typeof window.end!=='string'||!['failure','slow','first_answer'].includes(window.kind))return null;
+  if(!window||typeof window.start!=='string'||typeof window.end!=='string'||!['failure','slow','first_answer','first_answer_target'].includes(window.kind))return null;
   const start=new Date(window.start),end=new Date(window.end);
   if(end.getTime()-start.getTime()!==300000)return null;
   if(window.kind!=='failure'&&(!Number.isFinite(window.thresholdSeconds)||window.thresholdSeconds<=0||window.thresholdSeconds>86400))return null;
@@ -49,6 +53,10 @@ export function alertRequestFilters(window) {
   if(window.kind==='first_answer'){
     if(typeof window.route!=='string'||!Object.hasOwn(routes,window.route))return null;
     return {...timeWindow,route:window.route,sort:'first_answer'};
+  }
+  if(window.kind==='first_answer_target'){
+    if(!Object.hasOwn(firstAnswerTargets,window.route))return null;
+    return {...timeWindow,route:window.route,first_answer_missed:'true'};
   }
   return {
     ...timeWindow,completed_only:'true',
@@ -90,6 +98,11 @@ export function bootDiagnostics() {
       const cards=Object.entries({'':'全部路径',...routes}).map(([route,label])=>{
         const [count,p50,p95,answer]=['count','p50','p95','answer'].map(key=>metricNumber(data[route?'route_'+key:key],route||undefined));
         const card=node('article',null,'diagnostic-route');card.append(node('h3',label),node('strong',`P95 ${seconds(p95)}`),node('p',`P50 ${seconds(p50)} · 首答案 P95 ${seconds(answer)}`),node('small',sampleLabel(count)));
+        if(Object.hasOwn(firstAnswerTargets,route)) {
+          const rate=metricNumber(data.route_answer_target,route);
+          const text=rate==null?'暂无有效样本':(rate*100).toFixed(1)+'%';
+          card.append(node('p',`${firstAnswerTargets[route]} 秒内首答达标率 ${text}`));
+        }
         if(count != null && count<20)card.classList.add('low-sample');return card;
 
       });
@@ -141,8 +154,9 @@ export function bootDiagnostics() {
     try {
       const data=await api('?'+params,listController.signal);if(ticket!==sequence)return;
       if(alertFilters&&data.completionWindow!==true)throw new Error('助手版本暂未支持告警完成时间筛选，请更新后再查。');
+      if(alertFilters?.first_answer_missed&&data.firstAnswerMissed!==true)throw new Error('助手版本暂未支持首答未达标筛选，请更新后再查。');
       const list=$('request-diagnostic-list');list.replaceChildren();
-      for(const request of data.items){const row=node('button',null,'diagnostic-row');row.type='button';const firstAnswer=params.get('sort')==='first_answer';row.append(node('span',routes[request.route]||request.route),node('span',outcomes[request.outcome]||request.outcome),node('b',firstAnswer?`首答案 ${seconds(request.firstAnswerSeconds)}`:seconds(request.durationSeconds)),node('small',String(request.createdAt||'').replace('T',' ')),node('span','查看详情 →'));row.addEventListener('click',()=>detail(request.requestId));list.append(row);}
+      for(const request of data.items){const row=node('button',null,'diagnostic-row');row.type='button';const firstAnswer=params.get('sort')==='first_answer'||params.has('first_answer_missed');row.append(node('span',routes[request.route]||request.route),node('span',outcomes[request.outcome]||request.outcome),node('b',firstAnswer?(request.firstAnswerSeconds==null?'未收到首答':`首答 ${seconds(request.firstAnswerSeconds)}`):seconds(request.durationSeconds)),node('small',String(request.createdAt||'').replace('T',' ')),node('span','查看详情 →'));row.addEventListener('click',()=>detail(request.requestId));list.append(row);}
       $('diagnostic-status').textContent=data.items.length?`共 ${data.total} 条可见记录 · 最长保留 7 天，容量不足时较早记录会提前清理`:alertFilters?'当时没有可见的匹配明细。聚合指标仍可能有样本，明细可能未留存或超出当前账号范围。':'暂无可见处理记录。';
       $('diagnostic-page').textContent=`第 ${page} 页`;$('diagnostic-prev').disabled=page===1;$('diagnostic-next').disabled=page*20>=data.total;
     } catch(error) {if(ticket===sequence&&error.name!=='AbortError'){$('request-diagnostic-list').replaceChildren();$('diagnostic-status').textContent=error.message;}}
@@ -160,13 +174,14 @@ export function bootDiagnostics() {
     if(!filters)return;
     resetFilters();alertFilters=filters;
     $('request-start').value=localDateInput(filters.start);$('request-end').value=localDateInput(filters.end);
-    $('request-outcome').value=filters.outcome||'';$('request-sort').value=filters.sort;
+    $('request-outcome').value=filters.outcome||'';$('request-sort').value=filters.sort||'recent';
     $('request-route-filter').value=filters.route||'';$('request-route-filter').disabled=Boolean(filters.route);
     for(const id of ['request-start','request-end','request-outcome','request-sort'])$(id).disabled=true;
     $('request-alert-context').hidden=false;
     let description=`全程超过 ${filters.min_duration} 秒的已结束请求`;
     if(filters.outcome)description='失败请求';
-    if(filters.route)description='有首答的请求，按首答耗时降序';
+    if(filters.first_answer_missed)description=`首答超过 ${event.detail.thresholdSeconds} 秒或未收到首答的已结束请求`;
+    else if(filters.route)description='有首答的请求，按首答耗时降序';
     $('request-alert-text').textContent=`${event.detail.label} · ${new Date(filters.start).toLocaleString()} 至 ${new Date(filters.end).toLocaleString()} · ${description}`;
     document.querySelectorAll('[data-request-quick]').forEach(button=>button.classList.remove('active'));
     ++detailSequence;$('diagnostic-detail').hidden=true;

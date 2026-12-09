@@ -38,7 +38,20 @@ for key, rule in FIRST_ANSWER_RULES.items():
     QUERIES[f'{key}_samples'] = f'sum(increase(agent_answer_first_v2_seconds_count{selector}))'
     QUERIES[key] = f'histogram_quantile(0.95,sum by(le)(rate(agent_answer_first_v2_seconds_bucket{selector})))'
 
-REQUEST_RULES = {"failure_rate", "slow_requests", *FIRST_ANSWER_RULES}
+FIRST_ANSWER_TARGET_RULES = {}
+for key, rule in FIRST_ANSWER_RULES.items():
+    target_key = key + '_target'
+    route = rule['route']
+    target_rule = {**rule, 'label': rule['label'].replace('首答偏慢', '首答达标率偏低'),
+                   'threshold': .95, 'targetSeconds': rule['threshold'], 'unit': 'ratio'}
+    FIRST_ANSWER_TARGET_RULES[target_key] = target_rule
+    samples = 'sum(increase(agent_first_answer_target_total{route="' + route + '"}[5m]))'
+    met = 'sum(increase(agent_first_answer_target_total{route="' + route + '",result="met"}[5m]))'
+    QUERIES[f'{target_key}_samples'] = samples
+    QUERIES[target_key] = f'({met} or 0 * {samples}) / {samples}'
+RULES.update(FIRST_ANSWER_TARGET_RULES)
+
+REQUEST_RULES = {"failure_rate", "slow_requests", *FIRST_ANSWER_RULES, *FIRST_ANSWER_TARGET_RULES}
 REQUEST_WINDOW_SECONDS = 300
 
 def utc(stamp): return datetime.fromtimestamp(stamp,timezone.utc).isoformat()
@@ -80,7 +93,8 @@ class AlertStore:
                     state.update(status='UNKNOWN',pendingSince=None,condition=None)
                     state.pop('investigation',None)
                 else:
-                    breach=value<rule['threshold'] if key=='worker_offline' else value>rule['threshold']
+                    below_target = key == 'worker_offline' or key in FIRST_ANSWER_TARGET_RULES
+                    breach = value < rule['threshold'] if below_target else value > rule['threshold']
                     condition='breach' if breach else 'healthy'
                     since=previous.get('pendingSince') if previous.get('condition')==condition and not gap else now
                     if since is None:since=now
@@ -97,8 +111,9 @@ class AlertStore:
                         state['investigation'] = {
                             'start': utc(query_at-REQUEST_WINDOW_SECONDS),
                             'end': utc(query_at),
-                            'kind': 'first_answer' if route else 'failure' if key == 'failure_rate' else 'slow',
-                            'thresholdSeconds': rule['threshold'] if rule['unit'] == 'seconds' else None,
+                            'kind': ('first_answer_target' if key in FIRST_ANSWER_TARGET_RULES else
+                                     'first_answer' if route else 'failure' if key == 'failure_rate' else 'slow'),
+                            'thresholdSeconds': rule.get('targetSeconds', rule['threshold'] if rule['unit'] == 'seconds' else None),
                         }
                         if route:
                             state['investigation']['route'] = route

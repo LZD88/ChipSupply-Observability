@@ -157,6 +157,34 @@ tests:
       - eval_time: 8m
         alertname: AgentStandardQuoteFirstAnswerSlow
         exp_alerts: []
+  - name: first-answer-target-alert-includes-no-answer
+    interval: 30s
+    input_series:
+      - series: 'agent_first_answer_target_total{route="standard_quote",result="met"}'
+        values: '0+2x30'
+      - series: 'agent_first_answer_target_total{route="standard_quote",result="missed"}'
+        values: '0+1x30'
+      - series: 'agent_first_answer_target_total{route="lightweight",result="met"}'
+        values: '0+3x30'
+      - series: 'agent_first_answer_target_total{route="lightweight",result="missed"}'
+        values: '0+0x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AgentFirstAnswerTargetMissed
+        exp_alerts:
+          - exp_labels: {severity: warning, route: standard_quote}
+            exp_annotations: {summary: "First-answer target met by fewer than 95% of at least 20 completed requests"}
+  - name: first-answer-target-alert-when-no-met-series-exists
+    interval: 30s
+    input_series:
+      - series: 'agent_first_answer_target_total{route="standard_quote",result="missed"}'
+        values: '0+3x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AgentFirstAnswerTargetMissed
+        exp_alerts:
+          - exp_labels: {severity: warning, route: standard_quote}
+            exp_annotations: {summary: "First-answer target met by fewer than 95% of at least 20 completed requests"}
   - name: historical-missing-usage-is-outside-the-selected-window
     interval: 30s
     input_series:
