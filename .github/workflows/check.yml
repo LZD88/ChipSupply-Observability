@@ -77,16 +77,13 @@ jobs:
           set -euo pipefail
           docker compose config --quiet
           docker compose build observability
-          docker run --rm \
-            --add-host prometheus:127.0.0.1 \
-            --add-host agent-api:127.0.0.1 \
-            --add-host tempo:127.0.0.1 \
-            chipsupply-stack-observability nginx -t
-          container_id=$(docker run -d -p 18080:80 \
-            --add-host prometheus:127.0.0.1 \
-            --add-host agent-api:127.0.0.1 \
-            --add-host tempo:127.0.0.1 \
-            chipsupply-stack-observability)
+          host_flags=(
+            --add-host prometheus:127.0.0.1
+            --add-host agent-api:127.0.0.1
+            --add-host tempo:127.0.0.1
+          )
+          docker run --rm "${host_flags[@]}" chipsupply-stack-observability nginx -t
+          container_id=$(docker run -d -p 18080:80 "${host_flags[@]}" chipsupply-stack-observability)
           trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
           for attempt in {1..20}; do
             if curl -fsS http://127.0.0.1:18080/healthz >/dev/null; then
