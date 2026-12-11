@@ -5,6 +5,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import sys
 import threading
 import unittest
@@ -12,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from serve import DashboardHandler
+from serve import DashboardHandler, SECURITY_HEADERS
 
 
 @contextmanager
@@ -68,6 +69,20 @@ class FakeAgent(BaseHTTPRequestHandler):
 class ProxyTests(unittest.TestCase):
     def setUp(self):
         self.opener = build_opener(ProxyHandler({}))
+
+    def test_static_and_error_responses_carry_security_headers(self):
+        with running(partial(DashboardHandler, prometheus_url="http://127.0.0.1:1")) as dashboard:
+            for path in ("/", "/healthz", "/api/decisions/DEC-SECRET"):
+                try:
+                    with self.opener.open(dashboard + path) as response:
+                        headers = response.headers
+                except HTTPError as error:
+                    headers = error.headers
+                    error.close()
+                self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(headers["X-Frame-Options"], "DENY")
+                self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+                self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
 
     def test_queries_and_upstream_errors_preserve_path_and_status(self):
         with running(FakePrometheus) as upstream:
@@ -143,6 +158,11 @@ class ProxyTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         nginx = (root / "nginx.conf").read_text(encoding="utf-8")
         dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+        security = (root / "security-headers.conf").read_text(encoding="utf-8")
+        self.assertIn("server_tokens off;", nginx)
+        self.assertIn("include /etc/nginx/security-headers.conf;", nginx)
+        self.assertIn("Content-Security-Policy", security)
+        self.assertIn("X-Frame-Options", security)
         self.assertIn("location /api/evaluations/", nginx)
         self.assertIn("limit_except GET", nginx)
         self.assertIn('add_header Cache-Control "no-store" always', nginx)
@@ -153,8 +173,17 @@ class ProxyTests(unittest.TestCase):
         self.assertIn("location = /telemetry/tempo/ready", nginx)
         self.assertGreaterEqual(nginx.count('proxy_set_header Cookie ""'), 3)
         self.assertNotIn("/api/decisions", nginx)
+        self.assertIn("COPY security-headers.conf /etc/nginx/security-headers.conf", dockerfile)
         self.assertNotIn("COPY reports", dockerfile)
         self.assertNotIn("COPY evidence", dockerfile)
+
+    def test_native_and_nginx_security_headers_match(self):
+        root = Path(__file__).resolve().parents[1]
+        security = (root / "security-headers.conf").read_text(encoding="utf-8")
+        nginx_headers = dict(re.findall(
+            r'add_header\s+(\S+)\s+"([^"]*)"\s+always;', security
+        ))
+        self.assertEqual(SECURITY_HEADERS, nginx_headers)
 
     def test_persisted_quality_remains_available_while_live_telemetry_is_stopped(self):
         with running(FakeAgent) as agent:
