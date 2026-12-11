@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: center-checks-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   static-and-proxy:
     strategy:
@@ -71,10 +74,26 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate compose and Nginx image
         run: |
+          set -euo pipefail
           docker compose config --quiet
-          docker build --tag chipsupply-center-check .
+          docker compose build observability
           docker run --rm \
             --add-host prometheus:127.0.0.1 \
             --add-host agent-api:127.0.0.1 \
             --add-host tempo:127.0.0.1 \
-            chipsupply-center-check nginx -t
+            chipsupply-stack-observability nginx -t
+          container_id=$(docker run -d -p 18080:80 chipsupply-stack-observability)
+          trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..20}; do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 20 ]; then
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS -D "$RUNNER_TEMP/security-headers.txt" \
+            -o /dev/null http://127.0.0.1:18080/healthz
+          grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/security-headers.txt"
+          grep -qi '^content-security-policy: .*frame-ancestors' "$RUNNER_TEMP/security-headers.txt"

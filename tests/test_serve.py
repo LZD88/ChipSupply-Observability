@@ -5,6 +5,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import sys
 import threading
 import unittest
@@ -12,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from serve import DashboardHandler
+from serve import DashboardHandler, SECURITY_HEADERS
 
 
 @contextmanager
@@ -172,8 +173,17 @@ class ProxyTests(unittest.TestCase):
         self.assertIn("location = /telemetry/tempo/ready", nginx)
         self.assertGreaterEqual(nginx.count('proxy_set_header Cookie ""'), 3)
         self.assertNotIn("/api/decisions", nginx)
+        self.assertIn("COPY security-headers.conf /etc/nginx/security-headers.conf", dockerfile)
         self.assertNotIn("COPY reports", dockerfile)
         self.assertNotIn("COPY evidence", dockerfile)
+
+    def test_native_and_nginx_security_headers_match(self):
+        root = Path(__file__).resolve().parents[1]
+        security = (root / "security-headers.conf").read_text(encoding="utf-8")
+        nginx_headers = dict(re.findall(
+            r'add_header\s+(\S+)\s+"([^"]*)"\s+always;', security
+        ))
+        self.assertEqual(SECURITY_HEADERS, nginx_headers)
 
     def test_persisted_quality_remains_available_while_live_telemetry_is_stopped(self):
         with running(FakeAgent) as agent:

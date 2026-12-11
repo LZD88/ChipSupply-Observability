@@ -26,3 +26,13 @@ updates:
       docker-images:
         patterns: ['*']
         update-types: [minor, patch]
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      compose-images:
+        patterns: ['*']
+        update-types: [minor, patch]
