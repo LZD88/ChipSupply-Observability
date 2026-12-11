@@ -69,6 +69,20 @@ class ProxyTests(unittest.TestCase):
     def setUp(self):
         self.opener = build_opener(ProxyHandler({}))
 
+    def test_static_and_error_responses_carry_security_headers(self):
+        with running(partial(DashboardHandler, prometheus_url="http://127.0.0.1:1")) as dashboard:
+            for path in ("/", "/healthz", "/api/decisions/DEC-SECRET"):
+                try:
+                    with self.opener.open(dashboard + path) as response:
+                        headers = response.headers
+                except HTTPError as error:
+                    headers = error.headers
+                    error.close()
+                self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(headers["X-Frame-Options"], "DENY")
+                self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+                self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+
     def test_queries_and_upstream_errors_preserve_path_and_status(self):
         with running(FakePrometheus) as upstream:
             with running(partial(DashboardHandler, prometheus_url=upstream)) as dashboard:
@@ -143,6 +157,8 @@ class ProxyTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         nginx = (root / "nginx.conf").read_text(encoding="utf-8")
         dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("server_tokens off;", nginx)
+        self.assertIn("include /etc/nginx/security-headers.conf;", nginx)
         self.assertIn("location /api/evaluations/", nginx)
         self.assertIn("limit_except GET", nginx)
         self.assertIn('add_header Cache-Control "no-store" always', nginx)

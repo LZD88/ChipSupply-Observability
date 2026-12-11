@@ -171,7 +171,7 @@ RabbitMQ 未启动时会显示不可用，其余服务的指标仍能正常显�
 
 告警状态及最多 500 条转换持久化到 `%LOCALAPPDATA%/ChipSupply/observability/alerts.json`（Linux 为用户数据目录）；仅包含规则、聚合值与时间，无问题、回答和身份。重启后先显示未知，再通过新采样判断；默认界面最多显示最近 30 条。原生服务无需新增数据库。更改规则需修改 `alerts.py` 的固定规则并重启，`ops/prometheus/quality-alerts.yml` 提供相同触发阈值的独立 Prometheus 参考；Prometheus 自身的缺样/恢复语义不等同本地历史记录。静态 Nginx 部署未接入采样服务时明确显示未知，不伪造告警记录。
 
-`.github/workflows/check.yml` 在 push / pull_request 自动执行 Node 测试、模块语法、原生代理/布局/告警测试和 Python 编译；只安装 PyYAML，不需要模型、沙箱或私有连接。可选 `QUALITY_REPORT_PATH` 报告测试缺文件时单独跳过。CI 文件尚未推送时不会产生远端运行结果。
+`.github/workflows/check.yml` 在 push / pull_request 自动执行 Node 测试、模块语法、原生代理/布局/告警测试、Python 编译和 `pip-audit`；Python 测试依赖固定在 `requirements.txt`，不需要模型、沙箱或私有连接。可选 `QUALITY_REPORT_PATH` 报告测试缺文件时单独跳过。
 
 回滚中心代码前停止新原生服务，保留用户数据目录中的告警记录与 Agent 的反馈/治理增量表；旧页面忽略新增字段即可。参考 Dockerfile 同步新增模块用于独立部署，本地仍用原生进程和既有虚拟机。
 
@@ -179,6 +179,7 @@ RabbitMQ 未启动时会显示不可用，其余服务的指标仍能正常显�
 
 `public-assets.json` 是有限前端发布清单：只开放首页、样式和首页脚本的完整 import 图（包括准备、治理、导航等模块）。根路径显式映射 `index.html`；GET/HEAD 使用同一检查，未知文件、源码、测试、配置、点文件、目录列表、编码别名、父路径段、反斜线及符号链接/Windows reparse 点均返回 404。查询参数可以作为资源版本，但不能改变文件路径。健康检查与固定 API/Prometheus 代理仍使用各自显式路由。新增模块时同时维护清单、Dockerfile 和 Nginx 精确资源集合；`tests/test_static_boundary.py` 验证 import 图、打包范围与 HTTP 拒绝行为一致。
 
+原生和 Nginx 都返回 CSP、`nosniff`、禁止 iframe、无 Referrer 和最小权限策略头；新增页面或外部资源时必须同步检查 CSP。
 原生升级复制匹配版本的 `serve.py`、`alerts.py`、`public-assets.json` 及全部清单资源；停止旧中心后，使用既有 `ops/start-observability.ps1` 启动并检查 `/healthz`、首页及全部批准模块。不要用通用 `http.server` 替代。此边界可独立升级，无数据库迁移；回退页面时保留发布清单和静态拒绝逻辑。Nginx 参考禁用目录列表与链接，未知路径直接 404；本机不启动 Docker Desktop。HTTP 测试仅使用临时假配置内容；平台不允许创建真实符号链接时该项明确跳过，Windows reparse 属性拒绝仍单独验证。
 
 用量覆盖和费用缺失事件现在使用所选窗口的 `sum(increase(counter[range]))`，与分路径统计共用一次批量查询及固定结束时间，支持五分钟、一小时和历史结束时间。显示浮点估算次数，保留 Prometheus 对采样及计数器重置的外推语义；用量分母为 known+missing 调用，partial/unavailable 仍按费用事件计数，两者不能合并成一个成功率。零调用显示不适用；缺任一覆盖指标显示未知；缺单价/用量不显示免费。其他分路径统计保持各自原口径。
