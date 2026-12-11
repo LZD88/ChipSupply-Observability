@@ -157,8 +157,11 @@ class ProxyTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         nginx = (root / "nginx.conf").read_text(encoding="utf-8")
         dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+        security = (root / "security-headers.conf").read_text(encoding="utf-8")
         self.assertIn("server_tokens off;", nginx)
         self.assertIn("include /etc/nginx/security-headers.conf;", nginx)
+        self.assertIn("Content-Security-Policy", security)
+        self.assertIn("X-Frame-Options", security)
         self.assertIn("location /api/evaluations/", nginx)
         self.assertIn("limit_except GET", nginx)
         self.assertIn('add_header Cache-Control "no-store" always', nginx)
