@@ -22,3 +22,7 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 3
+    groups:
+      docker-images:
+        patterns: ['*']
+        update-types: [minor, patch]
