@@ -182,7 +182,7 @@ services:
     depends_on: [agent-api]
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.113.0
+    image: otel/opentelemetry-collector-contrib:0.166.0
     command: ["--config=/etc/otelcol/config.yml"]
     volumes: ["./ops/otel-collector/config.yml:/etc/otelcol/config.yml:ro"]
     ports: ["4317:4317", "4318:4318"]
