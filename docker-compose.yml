@@ -206,7 +206,7 @@ services:
     depends_on: [erp, agent-api, rabbitmq]
 
   grafana:
-    image: grafana/grafana:11.3.1
+    image: grafana/grafana:13.4.0
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?请设置 GRAFANA_ADMIN_PASSWORD}
