@@ -59,6 +59,9 @@ jobs:
   container-contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     env:
       MYSQL_ROOT_PASSWORD: ci-only
       DECISION_DB_PASSWORD: ci-only
