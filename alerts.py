@@ -1,6 +1,7 @@
 """Fixed aggregate monitoring. No user credentials, arbitrary URLs or notifications."""
 from datetime import datetime, timezone
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -8,6 +9,9 @@ import threading
 import time
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
+
+logger = logging.getLogger(__name__)
+HEALTH_MAX_AGE_SECONDS = 90
 
 QUERIES = {
     'samples':'sum(increase(agent_application_duration_v2_seconds_count{status=~"success|failure"}[5m]))',
@@ -61,6 +65,7 @@ class AlertStore:
     def __init__(self,path,*,rules=None):
         self.path=Path(path);self.rules=rules or RULES;self.lock=threading.RLock()
         self.states={};self.events=[];self.sampled_at=None;self.last_observed=None
+        self.notifications_enabled=False
         try:
             saved=json.loads(self.path.read_text(encoding='utf-8'))
             self.events=saved.get('events',[])[-500:]
@@ -73,6 +78,7 @@ class AlertStore:
         now=time.time() if now is None else now
         query_at=now if query_at is None else query_at
         with self.lock:
+            transitions=[]
             total_samples=values.get('samples');self.sampled_at=utc(now)
             failures=values.get('failures')
             failure_rate=failures/total_samples if finite(total_samples) and total_samples>0 and finite(failures) else None
@@ -123,9 +129,10 @@ class AlertStore:
                     if state.get('investigation'):
                         event['investigation']=state['investigation']
                     self.events.append(event)
+                    transitions.append(event)
                 self.states[key]=state
             self.events=self.events[-500:];self._save()
-        return self.snapshot()
+        return {**self.snapshot(),'newEvents':transitions}
 
     def _save(self):
         self.path.parent.mkdir(parents=True,exist_ok=True)
@@ -137,13 +144,15 @@ class AlertStore:
         with self.lock:
             return {'source':'fixed-prometheus-queries','sampledAt':self.sampled_at,'intervalSeconds':30,
                     'rules':[{**rule,'id':key,**self.states.get(key,{'status':'UNKNOWN'})} for key,rule in self.rules.items()],
-                    'events':list(reversed(self.events[-100:])),'notificationsEnabled':False,
+                    'events':list(reversed(self.events[-100:])),'notificationsEnabled':self.notifications_enabled,
                     'limitation':'五分钟聚合样本；触发和恢复均需连续有效采样。数据缺失不代表正常。'}
 
 class AlertSampler:
-    def __init__(self,prometheus_url,path,*,fetcher=None,interval=30):
+    def __init__(self,prometheus_url,path,*,fetcher=None,interval=30,delivery_queue=None,clock=None):
         self.origin=prometheus_url.rstrip('/');self.store=AlertStore(path);self.stop_event=threading.Event();self.interval=interval
-        self.fetcher=fetcher;self.thread=None
+        self.fetcher=fetcher;self.thread=None;self.delivery_queue=delivery_queue;self.clock=clock or time.monotonic
+        self.health_lock=threading.Lock();self.last_success_monotonic=None
+        self.store.notifications_enabled=delivery_queue is not None
 
     def _fetch(self,query_at):
         expression=' or '.join(f'label_replace(({query}),"dashboard_key","{key}","","")' for key,query in QUERIES.items())
@@ -163,20 +172,41 @@ class AlertSampler:
     def sample(self):
         query_at=int(time.time())
         try:values=self.fetcher() if self.fetcher else self._fetch(query_at)
-        except Exception:values={}
-        return self.store.observe(values,query_at=query_at)
+        except Exception as error:
+            logger.warning('告警采样请求失败：%s',type(error).__name__)
+            return self.store.snapshot()
+        result=self.store.observe(values,query_at=query_at)
+        with self.health_lock:self.last_success_monotonic=self.clock()
+        if self.delivery_queue is not None:
+            try:self.delivery_queue.enqueue(result.get('newEvents',[]))
+            except Exception:logger.warning('告警 Webhook 入队失败，不影响本次采样')
+        return result
+
+    def health(self,*,now=None):
+        now=self.clock() if now is None else now
+        with self.health_lock:last=self.last_success_monotonic
+        age=None if last is None else max(0,now-last)
+        fresh=age is not None and age<=HEALTH_MAX_AGE_SECONDS
+        return fresh,{
+            'status':'ok' if fresh else 'stale',
+            'reason':'sampling_healthy' if fresh else ('not_sampled' if last is None else 'sample_overdue'),
+            'ageSeconds':None if age is None else round(age,3),
+            'maxAgeSeconds':HEALTH_MAX_AGE_SECONDS,
+            'sampledAt':self.store.sampled_at,
+        }
 
     def start(self):
         def loop():
             while not self.stop_event.is_set():
                 try:self.sample()
-                except OSError:pass  # Read-only deployment: sampler stays alive; health remains unknown/stale.
+                except Exception:logger.warning('告警采样失败，健康状态保持过期',exc_info=True)
                 self.stop_event.wait(self.interval)
         self.thread=threading.Thread(target=loop,name='fixed-alert-sampler',daemon=True);self.thread.start()
 
     def close(self):
         self.stop_event.set()
         if self.thread:self.thread.join(timeout=10)
+        if self.delivery_queue is not None:self.delivery_queue.close()
 
 def default_path():
     base=Path(os.getenv('LOCALAPPDATA') or Path.home()/'.local'/'share')

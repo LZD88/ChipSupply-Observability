@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 import threading
 import unittest
 from urllib.error import HTTPError
@@ -14,6 +15,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from serve import DashboardHandler, SECURITY_HEADERS
+from serve import DashboardServer
+from alerts import AlertSampler
 
 
 @contextmanager
@@ -23,6 +26,18 @@ def running(handler):
         thread.start()
         try:
             yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@contextmanager
+def running_dashboard(handler):
+    with DashboardServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", server
         finally:
             server.shutdown()
             thread.join()
@@ -97,8 +112,11 @@ class ProxyTests(unittest.TestCase):
 
     def test_health_and_static_page_work_without_prometheus(self):
         with running(partial(DashboardHandler, prometheus_url="http://127.0.0.1:1")) as dashboard:
-            with self.opener.open(dashboard + "/healthz") as response:
-                self.assertEqual(response.read(), b"ok\n")
+            with self.assertRaises(HTTPError) as raised:
+                self.opener.open(dashboard + "/healthz")
+            self.assertEqual(raised.exception.code, 503)
+            self.assertEqual(json.load(raised.exception)['reason'], 'not_sampled')
+            raised.exception.close()
             with self.opener.open(dashboard + "/") as response:
                 self.assertIn("评测与观测中心", response.read().decode())
             with self.assertRaises(HTTPError) as raised:
@@ -106,6 +124,34 @@ class ProxyTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 502)
             self.assertEqual(json.load(raised.exception)["errorType"], "unavailable")
             raised.exception.close()
+
+    def test_health_returns_service_unavailable_until_sampler_is_fresh(self):
+        clock = [0]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'alerts.json'
+            sampler = AlertSampler('http://127.0.0.1:1', path, fetcher=lambda: (_ for _ in ()).throw(ConnectionError()),
+                                   clock=lambda: clock[0])
+            handler = partial(DashboardHandler, prometheus_url='http://127.0.0.1:1')
+            with running_dashboard(handler) as (dashboard, server):
+                server.alert_sampler = sampler
+                with self.assertRaises(HTTPError) as raised:
+                    self.opener.open(dashboard + '/healthz')
+                self.assertEqual(raised.exception.code, 503)
+                self.assertEqual(json.load(raised.exception)['reason'], 'not_sampled')
+                raised.exception.close()
+
+                sampler.fetcher = lambda: {}
+                sampler.sample()
+                clock[0] = 90
+                with self.opener.open(dashboard + '/healthz') as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(json.load(response)['ageSeconds'], 90)
+                clock[0] = 91
+                with self.assertRaises(HTTPError) as raised:
+                    self.opener.open(dashboard + '/healthz')
+                self.assertEqual(raised.exception.code, 503)
+                self.assertEqual(json.load(raised.exception)['reason'], 'sample_overdue')
+                raised.exception.close()
 
     def test_quality_proxy_forwards_cookie_is_no_store_and_is_read_only(self):
         FakeAgent.last_cookie = None

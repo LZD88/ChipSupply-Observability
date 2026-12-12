@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import sys,tempfile,unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from alerts import AlertStore,AlertSampler,QUERIES,RULES
+from alerts import AlertStore,AlertSampler,HEALTH_MAX_AGE_SECONDS,QUERIES,RULES
 
 class AlertTests(unittest.TestCase):
  def test_samples_duration_unknown_recovery_and_restart(self):
@@ -29,6 +29,23 @@ class AlertTests(unittest.TestCase):
    sampler=AlertSampler('http://fixed',Path(directory)/'a.json',fetcher=lambda:{'samples':1,'failures':1,'p95':100})
    state=sampler.sample();self.assertEqual(state['rules'][0]['status'],'UNKNOWN');self.assertFalse(state['notificationsEnabled'])
    sampler.fetcher=lambda:(_ for _ in ()).throw(ConnectionError());state=sampler.sample();self.assertTrue(all(r['status']=='UNKNOWN' for r in state['rules']))
+ def test_health_requires_a_recent_successful_sample(self):
+  with tempfile.TemporaryDirectory() as directory:
+   clock=[0]
+   sampler=AlertSampler('http://fixed',Path(directory)/'a.json',fetcher=lambda:(_ for _ in ()).throw(ConnectionError()),clock=lambda:clock[0])
+   fresh,payload=sampler.health();self.assertFalse(fresh);self.assertEqual(payload['reason'],'not_sampled')
+   sampler.fetcher=lambda:{}
+   sampler.sample();fresh,payload=sampler.health(now=HEALTH_MAX_AGE_SECONDS);self.assertTrue(fresh);self.assertEqual(payload['ageSeconds'],90)
+   fresh,payload=sampler.health(now=HEALTH_MAX_AGE_SECONDS+1);self.assertFalse(fresh);self.assertEqual(payload['reason'],'sample_overdue')
+   sampler.fetcher=lambda:(_ for _ in ()).throw(ConnectionError());sampler.sample()
+   fresh,payload=sampler.health(now=HEALTH_MAX_AGE_SECONDS+2);self.assertFalse(fresh)
+ def test_webhook_queue_failure_does_not_interrupt_sampling(self):
+  with tempfile.TemporaryDirectory() as directory:
+   class BrokenQueue:
+    def enqueue(self,events):raise RuntimeError('delivery unavailable')
+   sampler=AlertSampler('http://fixed',Path(directory)/'a.json',fetcher=lambda:{},delivery_queue=BrokenQueue())
+   state=sampler.sample();fresh,_=sampler.health()
+   self.assertTrue(fresh);self.assertTrue(state['notificationsEnabled'])
  def test_events_are_bounded_and_values_have_no_identity(self):
   with tempfile.TemporaryDirectory() as directory:
    store=AlertStore(Path(directory)/'a.json')
