@@ -54,7 +54,9 @@ class StaticBoundaryTests(unittest.TestCase):
                             status, _, body = self.request(origin, path, method)
                             self.assertIn(status, (403, 404))
                             self.assertNotIn(b'FAKE-PRIVATE-CONTENT', body)
-                self.assertEqual(self.request(origin, '/healthz')[2], b'ok\n')
+                status, _, body = self.request(origin, '/healthz')
+                self.assertEqual(status, 503)
+                self.assertEqual(json.loads(body)['reason'], 'not_sampled')
 
     def test_allowed_filename_cannot_be_a_symlink_or_reparse_alias(self):
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:

@@ -12,6 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 from alerts import AlertSampler, default_path
+from alert_notifications import delivery_from_env
 
 
 ROOT = Path(__file__).resolve().parent
@@ -111,7 +112,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def _dispatch(self, *, head_only=False):
         path = urlsplit(self.path).path
         if path == "/healthz":
-            self._reply(200, b"ok\n", "text/plain; charset=utf-8", head_only=head_only)
+            sampler = getattr(self.server, 'alert_sampler', None)
+            if sampler is None:
+                self._reply(503, b'{"status":"stale","reason":"not_sampled"}',
+                            "application/json; charset=utf-8", head_only=head_only, no_store=True)
+                return
+            healthy, payload = sampler.health()
+            self._reply(200 if healthy else 503, json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                        "application/json; charset=utf-8", head_only=head_only, no_store=True)
             return
         if path == '/telemetry/links':
             self._reply(200,json.dumps({'assistantUrl':assistant_url()}).encode(),'application/json',head_only=head_only,no_store=True)
@@ -278,7 +286,7 @@ def main():
     handler = partial(DashboardHandler, prometheus_url=args.prometheus_url,
                       agent_api_url=args.agent_api_url, tempo_url=args.tempo_url)
     with DashboardServer((args.host, args.port), handler) as server:
-        server.alert_sampler=AlertSampler(args.prometheus_url,default_path())
+        server.alert_sampler=AlertSampler(args.prometheus_url,default_path(),delivery_queue=delivery_from_env())
         server.alert_sampler.start()
         print(f"Dashboard: http://{args.host}:{args.port}; Prometheus: {args.prometheus_url}", flush=True)
         try:
