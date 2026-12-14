@@ -39,7 +39,7 @@ jobs:
       - name: Native proxy, layout, alert and deployment contracts
         run: |
           python -m unittest discover -s tests -p 'test_*.py'
-          python -m compileall -q serve.py alerts.py
+          python -m compileall -q serve.py alerts.py alert_notifications.py alert_outbox.py
       - name: Diff format
         run: git diff --check
       - name: Prometheus fixed-window and mixed-population fixtures
