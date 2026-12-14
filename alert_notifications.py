@@ -4,19 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-import logging
 import os
-from queue import Empty, Full, Queue
-import threading
 import time
 from urllib.parse import urlsplit
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
-logger = logging.getLogger(__name__)
 WECOM_HOST = 'qyapi.weixin.qq.com'
-SAFE_EVENT_FIELDS = ('rule', 'label', 'status', 'at', 'value', 'samples', 'investigation')
+SAFE_EVENT_FIELDS = ('eventKey', 'rule', 'label', 'status', 'at', 'value', 'samples', 'investigation')
 DELIVERED_STATUSES = frozenset({'FIRING', 'RECOVERED'})
 
 
@@ -150,62 +146,3 @@ class AlertWebhookDelivery:
             errcode = result.get('errcode')
             if not isinstance(errcode, int) or isinstance(errcode, bool) or errcode != 0:
                 raise AlertDeliveryError('企业微信拒绝了告警消息')
-
-
-class AlertDeliveryQueue:
-    """Bounded asynchronous queue; delivery failures never touch sampling."""
-
-    def __init__(self, delivery, *, capacity=100):
-        if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity < 1:
-            raise ValueError('capacity must be a positive integer')
-        self.delivery = delivery
-        self.queue = Queue(maxsize=capacity)
-        self.stop_event = threading.Event()
-        self.state_lock = threading.Lock()
-        self.closed = False
-        self.thread = threading.Thread(target=self._run, name='alert-webhook-delivery', daemon=True)
-        self.thread.start()
-
-    def enqueue(self, events):
-        events = safe_events(events)
-        if not events:
-            return False
-        with self.state_lock:
-            if self.closed:
-                return False
-            try:
-                self.queue.put_nowait(events)
-                return True
-            except Full:
-                logger.warning('告警 Webhook 队列已满，本次通知丢弃')
-                return False
-
-    def _run(self):
-        while True:
-            try:
-                events = self.queue.get(timeout=.5)
-            except Empty:
-                if self.stop_event.is_set():
-                    break
-                continue
-            try:
-                self.delivery.deliver(events)
-            except Exception:
-                # HTTP exception text can contain the secret-bearing webhook URL.
-                logger.warning('告警 Webhook 最终送达失败')
-            finally:
-                self.queue.task_done()
-
-    def close(self):
-        with self.state_lock:
-            if self.closed:
-                return
-            self.closed = True
-            self.stop_event.set()
-        self.queue.join()
-        self.thread.join(timeout=10)
-
-
-def delivery_from_env(env=None):
-    config = config_from_env(env)
-    return AlertDeliveryQueue(AlertWebhookDelivery(config)) if config else None

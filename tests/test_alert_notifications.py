@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from alert_notifications import AlertDeliveryError, AlertDeliveryQueue, AlertWebhookDelivery, WebhookConfig, config_from_env, safe_events
+from alert_notifications import AlertDeliveryError, AlertWebhookDelivery, WebhookConfig, config_from_env, safe_events
 
 
 EVENTS = [{
@@ -64,18 +64,6 @@ class AlertNotificationTests(unittest.TestCase):
         events = safe_events([*EVENTS, {'rule': 'slow_requests', 'status': 'PENDING'}, {'status': 'FIRING'}])
         self.assertEqual(len(events), 1)
         self.assertNotIn('userId', events[0])
-
-    def test_shutdown_drains_already_queued_notification(self):
-        delivered = []
-
-        class Delivery:
-            def deliver(self, events): delivered.extend(events)
-
-        queue = AlertDeliveryQueue(Delivery())
-        self.assertTrue(queue.enqueue(EVENTS))
-        queue.close()
-        self.assertEqual(len(delivered), 1)
-        self.assertFalse(queue.enqueue(EVENTS))
 
     def test_permanent_delivery_error_is_not_retried(self):
         calls = []

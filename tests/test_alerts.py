@@ -2,13 +2,14 @@ import json
 from pathlib import Path
 import sys,tempfile,unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from alerts import AlertStore,AlertSampler,HEALTH_MAX_AGE_SECONDS,QUERIES,RULES
+from alerts import AlertStore,AlertSampler,HEALTH_MAX_AGE_SECONDS,MAX_PENDING_OUTBOX,QUERIES,RULES
+from alert_outbox import AlertOutbox
 
 class AlertTests(unittest.TestCase):
  def test_samples_duration_unknown_recovery_and_restart(self):
   with tempfile.TemporaryDirectory() as directory:
    store=AlertStore(Path(directory)/'alerts.json')
-   bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400,
+   bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400,'canary_auto_rollback':1,
         'standard_quote_first_answer':6,'standard_quote_first_answer_samples':20,
         'lightweight_first_answer':11,'lightweight_first_answer_samples':20,
         'standard_quote_first_answer_target':.8,'standard_quote_first_answer_target_samples':30,
@@ -17,7 +18,7 @@ class AlertTests(unittest.TestCase):
    for stamp in (30,60,90,120):state=store.observe(bad,now=stamp)
    self.assertTrue(all(r['status']=='FIRING' for r in state['rules']))
    state=store.observe({},now=130);self.assertTrue(all(r['status']=='UNKNOWN' for r in state['rules']));self.assertFalse(any(e['status']=='RECOVERED' for e in state['events']))
-   healthy={**bad,'failures':0,'p95':1,'workers':1,'waiting':0,
+   healthy={**bad,'failures':0,'p95':1,'workers':1,'waiting':0,'canary_auto_rollback':0,
             'standard_quote_first_answer':1,'lightweight_first_answer':1,
             'standard_quote_first_answer_target':1,'lightweight_first_answer_target':1}
    state=store.observe(healthy,now=140);self.assertEqual(state['rules'][0]['status'],'RECOVERING')
@@ -41,11 +42,71 @@ class AlertTests(unittest.TestCase):
    fresh,payload=sampler.health(now=HEALTH_MAX_AGE_SECONDS+2);self.assertFalse(fresh)
  def test_webhook_queue_failure_does_not_interrupt_sampling(self):
   with tempfile.TemporaryDirectory() as directory:
-   class BrokenQueue:
-    def enqueue(self,events):raise RuntimeError('delivery unavailable')
-   sampler=AlertSampler('http://fixed',Path(directory)/'a.json',fetcher=lambda:{},delivery_queue=BrokenQueue())
+   class BrokenDelivery:
+    def deliver(self,events):raise RuntimeError('delivery unavailable')
+   outbox=AlertOutbox(BrokenDelivery(),Path(directory)/'outbox.sqlite3',autostart=False)
+   sampler=AlertSampler('http://fixed',Path(directory)/'a.json',fetcher=lambda:{'workers':0},delivery_queue=outbox)
    state=sampler.sample();fresh,_=sampler.health()
    self.assertTrue(fresh);self.assertTrue(state['notificationsEnabled'])
+ def test_alert_state_persists_replay_marker_before_outbox(self):
+  with tempfile.TemporaryDirectory() as directory:
+   path=Path(directory)/'alerts.json'
+   test=self
+   class CheckingOutbox:
+    def enqueue_transition(self,events):
+     saved=json.loads(path.read_text(encoding='utf-8'))
+     test.assertEqual(saved['pendingOutbox'],events)
+     test.assertEqual(len(events),1)
+   sampler=AlertSampler('http://fixed',path,fetcher=lambda:{'workers':0},delivery_queue=CheckingOutbox())
+   sampler.sample()
+   self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['pendingOutbox'],[])
+ def test_outbox_persistence_failure_keeps_replay_marker(self):
+  with tempfile.TemporaryDirectory() as directory:
+   path=Path(directory)/'alerts.json'
+   class BrokenOutbox:
+    def enqueue_transition(self,events):raise RuntimeError('sqlite unavailable')
+   store=AlertStore(path,outbox=BrokenOutbox())
+   bad={'samples':30,'failures':0,'p95':1,'workers':0,'waiting':0}
+   for stamp in (0,30,60):state=store.observe(bad,now=stamp)
+   saved=json.loads(path.read_text(encoding='utf-8'))
+   self.assertIn('FIRING',[event['status'] for event in saved['pendingOutbox']]);self.assertTrue(state['notificationPending'])
+   class WorkingOutbox:
+    def __init__(self):self.events=[]
+    def enqueue_transition(self,events):self.events.extend(events)
+   working=WorkingOutbox();recovered=AlertStore(path,outbox=working)
+   recovered.flush_pending_outbox();self.assertEqual(len(working.events),1)
+   self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['pendingOutbox'],[])
+ def test_outbox_failure_does_not_make_sampling_stale(self):
+  with tempfile.TemporaryDirectory() as directory:
+   class BrokenOutbox:
+    def enqueue_transition(self,events):raise RuntimeError('sqlite unavailable')
+   sampler=AlertSampler('http://fixed',Path(directory)/'alerts.json',fetcher=lambda:{'workers':0},delivery_queue=BrokenOutbox())
+   state=sampler.sample();fresh,_=sampler.health()
+   self.assertTrue(fresh);self.assertTrue(state['notificationPending'])
+ def test_corrupt_marker_is_ignored_and_new_transitions_accumulate(self):
+  with tempfile.TemporaryDirectory() as directory:
+   path=Path(directory)/'alerts.json'
+   path.write_text(json.dumps({'states':{},'events':[],'pendingOutbox':None}),encoding='utf-8')
+   class BrokenOutbox:
+    def enqueue_transition(self,events):raise RuntimeError('sqlite unavailable')
+   sampler=AlertSampler('http://fixed',path,fetcher=lambda:{'workers':0},delivery_queue=BrokenOutbox())
+   sampler.sample()
+   sampler.fetcher=lambda:{'samples':30,'failures':0,'p95':12,'workers':1,'waiting':0}
+   sampler.sample()
+   saved=json.loads(path.read_text(encoding='utf-8'))
+   self.assertGreaterEqual(len(saved['pendingOutbox']),2)
+ def test_pending_outbox_replay_markers_are_bounded_when_sqlite_stays_down(self):
+  with tempfile.TemporaryDirectory() as directory:
+   path=Path(directory)/'alerts.json'
+   class BrokenOutbox:
+    def enqueue_transition(self,events):raise RuntimeError('sqlite unavailable')
+   rules={'worker_offline':{'label':'worker','threshold':1,'durationSeconds':0,
+          'minSamples':None,'unit':'workers'}}
+   store=AlertStore(path,rules=rules,outbox=BrokenOutbox())
+   for stamp in range(MAX_PENDING_OUTBOX*2+20):
+    store.observe({'workers':0 if stamp%2==0 else 1},now=stamp)
+   saved=json.loads(path.read_text(encoding='utf-8'))
+   self.assertEqual(len(saved['pendingOutbox']),MAX_PENDING_OUTBOX)
  def test_events_are_bounded_and_values_have_no_identity(self):
   with tempfile.TemporaryDirectory() as directory:
    store=AlertStore(Path(directory)/'a.json')
@@ -132,6 +193,9 @@ class AlertTests(unittest.TestCase):
   self.assertIn(normalized(QUERIES['samples']),normalized(slow['expr']))
   self.assertIn('status=~"success|failure"',QUERIES['p95'])
   self.assertEqual(slow['for'],'2m');self.assertEqual(RULES['slow_requests']['minSamples'],20);self.assertEqual(RULES['slow_requests']['threshold'],10)
+  rollout=next(rule for rule in rules if rule['alert']=='AgentPromptCanaryAutoRollback')
+  self.assertIn(normalized(QUERIES['canary_auto_rollback']),normalized(rollout['expr']))
+  self.assertEqual(rollout['for'],'0m');self.assertEqual(RULES['canary_auto_rollback']['threshold'],0)
  def test_missing_and_low_sample_data_cannot_recover_an_active_slow_alert(self):
   with tempfile.TemporaryDirectory() as directory:
    store=AlertStore(Path(directory)/'a.json');slow={'samples':30,'p95':12}
