@@ -169,11 +169,13 @@ RabbitMQ 未启动时会显示不可用，其余服务的指标仍能正常显�
 
 原生 `serve.py` 每 30 秒执行一次固定的聚合采样，无用户凭据。`/telemetry/alerts` 返回持续失败率、慢请求、评测 worker 离线及排队等待规则与最近变化。默认失败率大于 10%、P95 大于 10 秒且五分钟至少 20 个完成样本，持续 120 秒；worker 少于 1 个持续 60 秒；最老排队超过 300 秒持续 120 秒。恢复同样需要连续有效采样，缺数据或超过 65 秒的采样间隙不累计持续时间，缺数据不会被当作恢复。
 
-配置 `ALERT_WEBHOOK_URL` 后，触发和恢复会异步发送到企业微信机器人或通用 Webhook。企业微信仅允许官方 `qyapi.weixin.qq.com`；通用 Webhook 必须把目标主机写入 `ALERT_WEBHOOK_ALLOWED_HOSTS`。消息只包含规则、状态、聚合值、时间和聚合查询窗口，不包含用户、请求编号、问题或回答。发送超时默认 5 秒、最多重试 3 次，队列有界；发送失败不会中断采样或改写作息。Webhook 地址通常含密钥，只能放本机 `.env`，不要提交。
+配置 `ALERT_WEBHOOK_URL` 后，触发和恢复会异步发送到企业微信机器人或通用 Webhook。企业微信仅允许官方 `qyapi.weixin.qq.com`；通用 Webhook 必须把目标主机写入 `ALERT_WEBHOOK_ALLOWED_HOSTS`。消息只包含规则、状态、聚合值、时间和聚合查询窗口，不包含用户、请求编号、问题或回答。提示词试用触发自动止损时，`agent_prompt_canary_auto_rollback_total` 会按同一通道通知。发送超时默认 5 秒、HTTP 层最多重试 3 次；发送失败不会中断采样或改写作息。
+
+通知先写入 SQLite 持久化 Outbox，再按 `PENDING → SENDING → SENT/DEAD` 投递。进程重启会把中断的 `SENDING` 恢复为 `PENDING`；运行中超过 60 秒未完成的认领也会自动回收。默认最多尝试 5 次、指数退避，待发送容量 1000，同规则同状态默认冷却 300 秒；已结束记录保留 30 天且最多 5000 条。`eventKey` 唯一约束避免重复入队，Webhook 接收端仍应按该键幂等处理。`/telemetry/alerts` 的 `deliveries` 只展示最近状态、次数和错误类型，不暴露 payload 或 Webhook URL。Webhook 地址通常含密钥，只能放本机 `.env`，不要提交。
 
 原生服务的 `/healthz` 同时检查采样新鲜度：首次成功采样前返回 503 `not_sampled`；距最近一次成功采样超过 90 秒返回 503 `sample_overdue`；恢复成功采样后回到 200。静态 Nginx 页面没有原生采样线程时仍使用自身的存活检查。
 
-告警状态及最多 500 条转换持久化到 `%LOCALAPPDATA%/ChipSupply/observability/alerts.json`（Linux 为用户数据目录）；仅包含规则、聚合值与时间，无问题、回答和身份。重启后先显示未知，再通过新采样判断；默认界面最多显示最近 30 条。原生服务无需新增数据库。更改规则需修改 `alerts.py` 的固定规则并重启，`ops/prometheus/quality-alerts.yml` 提供相同触发阈值的独立 Prometheus 参考；Prometheus 自身的缺样/恢复语义不等同本地历史记录。静态 Nginx 部署未接入采样服务时明确显示未知，不伪造告警记录。
+告警状态及最多 500 条转换持久化到 `%LOCALAPPDATA%/ChipSupply/observability/alerts.json`（Linux 为用户数据目录）；仅包含规则、聚合值与时间，无问题、回答和身份。重启后先显示未知，再通过新采样判断；默认界面最多显示最近 30 条。通知 Outbox 使用同目录 SQLite 文件，无需新增数据库服务。更改规则需修改 `alerts.py` 的固定规则并重启，`ops/prometheus/quality-alerts.yml` 提供相同触发阈值的独立 Prometheus 参考；Prometheus 自身的缺样/恢复语义不等同本地历史记录。静态 Nginx 部署未接入采样服务时明确显示未知，不伪造告警记录。
 
 `.github/workflows/check.yml` 在 push / pull_request 自动执行 Node 测试、模块语法、原生代理/布局/告警测试、Python 编译和 `pip-audit`；Python 测试依赖固定在 `requirements.txt`，不需要模型、沙箱或私有连接。可选 `QUALITY_REPORT_PATH` 报告测试缺文件时单独跳过。
 
@@ -184,7 +186,7 @@ RabbitMQ 未启动时会显示不可用，其余服务的指标仍能正常显�
 `public-assets.json` 是有限前端发布清单：只开放首页、样式和首页脚本的完整 import 图（包括准备、治理、导航等模块）。根路径显式映射 `index.html`；GET/HEAD 使用同一检查，未知文件、源码、测试、配置、点文件、目录列表、编码别名、父路径段、反斜线及符号链接/Windows reparse 点均返回 404。查询参数可以作为资源版本，但不能改变文件路径。健康检查与固定 API/Prometheus 代理仍使用各自显式路由。新增模块时同时维护清单、Dockerfile 和 Nginx 精确资源集合；`tests/test_static_boundary.py` 验证 import 图、打包范围与 HTTP 拒绝行为一致。
 
 原生和 Nginx 都返回 CSP、`nosniff`、禁止 iframe、无 Referrer 和最小权限策略头；新增页面或外部资源时必须同步检查 CSP。
-原生升级复制匹配版本的 `serve.py`、`alerts.py`、`alert_notifications.py`、`public-assets.json` 及全部清单资源；停止旧中心后，使用既有 `ops/start-observability.ps1` 启动并检查 `/healthz`、首页及全部批准模块。不要用通用 `http.server` 替代。此边界可独立升级，无数据库迁移；回退页面时保留发布清单和静态拒绝逻辑。Nginx 参考禁用目录列表与链接，未知路径直接 404；本机不启动 Docker Desktop。HTTP 测试仅使用临时假配置内容；平台不允许创建真实符号链接时该项明确跳过，Windows reparse 属性拒绝仍单独验证。
+原生升级复制匹配版本的 `serve.py`、`alerts.py`、`alert_notifications.py`、`alert_outbox.py`、`public-assets.json` 及全部清单资源；停止旧中心后，使用既有 `ops/start-observability.ps1` 启动并检查 `/healthz`、首页及全部批准模块。不要用通用 `http.server` 替代。SQLite 文件会按需创建，升级前正常停止服务；回退页面时保留发布清单、Outbox 数据库和静态拒绝逻辑。Nginx 参考禁用目录列表与链接，未知路径直接 404；本机不启动 Docker Desktop。HTTP 测试仅使用临时假配置内容；平台不允许创建真实符号链接时该项明确跳过，Windows reparse 属性拒绝仍单独验证。
 
 用量覆盖和费用缺失事件现在使用所选窗口的 `sum(increase(counter[range]))`，与分路径统计共用一次批量查询及固定结束时间，支持五分钟、一小时和历史结束时间。显示浮点估算次数，保留 Prometheus 对采样及计数器重置的外推语义；用量分母为 known+missing 调用，partial/unavailable 仍按费用事件计数，两者不能合并成一个成功率。零调用显示不适用；缺任一覆盖指标显示未知；缺单价/用量不显示免费。其他分路径统计保持各自原口径。
 
