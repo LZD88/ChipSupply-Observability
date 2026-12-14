@@ -6,9 +6,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -152,6 +154,51 @@ class ProxyTests(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 503)
                 self.assertEqual(json.load(raised.exception)['reason'], 'sample_overdue')
                 raised.exception.close()
+
+    def test_alert_snapshot_survives_outbox_history_failure(self):
+        handler = partial(DashboardHandler, prometheus_url='http://127.0.0.1:1')
+        sampler = SimpleNamespace(
+            store=SimpleNamespace(snapshot=lambda: {'rules': [], 'events': [], 'notificationsEnabled': True}),
+            delivery_queue=SimpleNamespace(snapshot=lambda: (_ for _ in ()).throw(sqlite3.OperationalError('locked'))),
+        )
+        with running_dashboard(handler) as (dashboard, server):
+            server.alert_sampler = sampler
+            with self.opener.open(dashboard + '/telemetry/alerts') as response:
+                payload = json.load(response)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(payload['deliveries'], [])
+        self.assertTrue(payload['deliveriesUnavailable'])
+
+    def test_alert_api_exposes_durable_delivery_history(self):
+        class Outbox:
+            def snapshot(self):
+                return [{'eventKey': 'event-1', 'rule': 'failure_rate', 'state': 'FIRING',
+                         'status': 'SENT', 'attempts': 1}]
+
+        with tempfile.TemporaryDirectory() as directory:
+            sampler = AlertSampler('http://127.0.0.1:1', Path(directory) / 'alerts.json',
+                                   delivery_queue=Outbox())
+            handler = partial(DashboardHandler, prometheus_url='http://127.0.0.1:1')
+            with running_dashboard(handler) as (dashboard, server):
+                server.alert_sampler = sampler
+                with self.opener.open(dashboard + '/telemetry/alerts') as response:
+                    payload = json.load(response)
+        self.assertTrue(payload['notificationsEnabled'])
+        self.assertEqual(payload['deliveries'][0]['status'], 'SENT')
+
+    def test_alert_api_distinguishes_outbox_initialization_failure(self):
+        handler = partial(DashboardHandler, prometheus_url='http://127.0.0.1:1')
+        sampler = SimpleNamespace(
+            store=SimpleNamespace(snapshot=lambda: {'rules': [], 'events': [], 'notificationsEnabled': True}),
+            delivery_queue=None,
+        )
+        with running_dashboard(handler) as (dashboard, server):
+            server.alert_sampler = sampler
+            server.delivery_initialization_failed = True
+            with self.opener.open(dashboard + '/telemetry/alerts') as response:
+                payload = json.load(response)
+        self.assertEqual(payload['deliveries'], [])
+        self.assertTrue(payload['deliveriesUnavailable'])
 
     def test_quality_proxy_forwards_cookie_is_no_store_and_is_read_only(self):
         FakeAgent.last_cookie = None

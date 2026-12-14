@@ -46,3 +46,8 @@ groups:
         for: 2m
         labels: {severity: warning}
         annotations: {summary: "Oldest evaluation task waits over 300 seconds"}
+      - alert: AgentPromptCanaryAutoRollback
+        expr: sum(increase(agent_prompt_canary_auto_rollback_total[5m])) > 0
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "Prompt canary was automatically rolled back after sustained online regression"}

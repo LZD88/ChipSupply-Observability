@@ -6,13 +6,15 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
+import sqlite3
 import stat
+import sys
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 from alerts import AlertSampler, default_path
-from alert_notifications import delivery_from_env
+from alert_outbox import delivery_from_env
 
 
 ROOT = Path(__file__).resolve().parent
@@ -127,6 +129,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if path == '/telemetry/alerts':
             sampler=getattr(self.server,'alert_sampler',None)
             payload=sampler.store.snapshot() if sampler else {'sampledAt':None,'rules':[],'events':[],'notificationsEnabled':False,'unavailable':True}
+            if sampler and getattr(sampler,'delivery_queue',None):
+                try:payload['deliveries']=sampler.delivery_queue.snapshot()
+                except (OSError,sqlite3.Error,ValueError):
+                    payload['deliveries']=[]
+                    payload['deliveriesUnavailable']=True
+            elif getattr(self.server,'delivery_initialization_failed',False):
+                payload['deliveries']=[]
+                payload['deliveriesUnavailable']=True
             self._reply(200,json.dumps(payload,ensure_ascii=False).encode('utf-8'),'application/json; charset=utf-8',head_only=head_only,no_store=True)
             return
         if path == "/telemetry/langfuse/status":
@@ -286,7 +296,14 @@ def main():
     handler = partial(DashboardHandler, prometheus_url=args.prometheus_url,
                       agent_api_url=args.agent_api_url, tempo_url=args.tempo_url)
     with DashboardServer((args.host, args.port), handler) as server:
-        server.alert_sampler=AlertSampler(args.prometheus_url,default_path(),delivery_queue=delivery_from_env())
+        delivery_initialization_failed=False
+        try:outbox=delivery_from_env()
+        except (OSError,TypeError,ValueError,sqlite3.Error):
+            outbox=None
+            delivery_initialization_failed=True
+            print('告警 Webhook/Outbox 配置无效，已禁用外部通知；监控采样继续运行。',file=sys.stderr,flush=True)
+        server.delivery_initialization_failed=delivery_initialization_failed
+        server.alert_sampler=AlertSampler(args.prometheus_url,default_path(),delivery_queue=outbox)
         server.alert_sampler.start()
         print(f"Dashboard: http://{args.host}:{args.port}; Prometheus: {args.prometheus_url}", flush=True)
         try:

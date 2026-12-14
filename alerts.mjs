@@ -1,5 +1,6 @@
 import {refreshCoordinator} from './refresh.mjs';
 const statuses={UNKNOWN:'数据不足 / 不可用',PENDING:'持续观察中',FIRING:'需要处理',RECOVERING:'恢复观察中',OK:'未触发',RECOVERED:'已恢复'};
+const deliveryStatuses={PENDING:'等待发送',SENDING:'发送中',SENT:'已送达',DEAD:'发送失败'};
 export function alertPresentation(rule){
  let target='';
  if(rule.targetSeconds) target=` · ${rule.targetSeconds} 秒内首答占比 ≥ ${(rule.threshold*100).toLocaleString()}%`;
@@ -31,6 +32,8 @@ export function bootAlerts(){
     if(event.investigation)row.append(investigationButton(event));
     return row;
    }));if(!data.events.length)events.append(node('p','尚无状态变化。缺数据不会自动判为恢复。'));
+   const deliveries=document.getElementById('alert-deliveries');deliveries.replaceChildren(...(data.deliveries||[]).slice(0,30).map(item=>node('div',`${new Date(item.updated_at*1000).toLocaleString()} · ${item.rule} · ${deliveryStatuses[item.status]||item.status} · 尝试 ${item.attempts} 次${item.last_error_code?' · '+item.last_error_code:''}`,'alert-event')));
+   if(!(data.deliveries||[]).length)deliveries.append(node('p',data.deliveriesUnavailable?'通知发送历史暂不可用，Outbox 数据库读取失败；告警采样仍会继续。':data.notificationsEnabled?'尚无通知发送记录。':'未配置 Webhook 通知。','diagnostic-note'));
   }catch(error){if(current())document.getElementById('alert-freshness').textContent='告警采样服务不可用；不能据此判断已恢复。';}
  },()=>!document.getElementById('live-view').hidden&&!['#evaluations','#releases'].includes(location.hash.split('?')[0]),30000);refreshCoordinator.tick();
 }
