@@ -15,11 +15,35 @@ function investigationButton(item) {
  }));
  return button;
 }
+export function deliveryPresentation(outbox){
+ if(!outbox || outbox.status==='disabled')return null;
+ const {backlog,dead,oldestWaitSeconds}=outbox;
+ if(outbox.status!=='available'||![backlog,dead,oldestWaitSeconds].every(n=>Number.isSafeInteger(n)&&n>=0)){
+  return {tone:'warning',message:'通知队列暂不可用，无法确认送达情况。'};
+ }
+ const minutes=Math.floor(oldestWaitSeconds/60);
+ const wait=minutes ? `${minutes} 分 ${oldestWaitSeconds%60} 秒` : `${oldestWaitSeconds} 秒`;
+ return {tone:dead?'warning':backlog?'pending':'clear',backlog,dead,wait};
+}
 export function bootAlerts(){
  const host=document.getElementById('alert-rules');if(!host)return;
  const node=(tag,text,cls)=>{const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;return el;};
+ const summary=document.getElementById('alert-delivery-summary');
+ function renderDelivery(outbox){
+  if(!summary)return;
+  const view=deliveryPresentation(outbox);
+  summary.hidden=!view;
+  if(!view){summary.replaceChildren();return;}
+  summary.className='delivery-summary '+view.tone;
+  if(view.message){summary.textContent=view.message;return;}
+  const items=[['待送达（含发送中）',view.backlog],['已失败（保留期内）',view.dead],['最长等待',view.wait]];
+  summary.replaceChildren(node('strong','通知队列'),...items.map(([label,value])=>{
+   const item=node('span',label);item.append(node('b',String(value)));return item;
+  }));
+ }
  refreshCoordinator.add('alerts',async({signal,current})=>{
   try{const response=await fetch('/telemetry/alerts',{signal,cache:'no-store'});if(!response.ok)throw new Error();const data=await response.json();if(!current())return;
+   renderDelivery(data.outbox);
    host.replaceChildren(...data.rules.map(rule=>{
     const row=node('div','','alert-rule '+rule.status.toLowerCase());row.append(node('span',alertPresentation(rule)));
     if(rule.investigation&&['PENDING','FIRING','RECOVERING'].includes(rule.status))row.append(investigationButton(rule));
@@ -34,7 +58,10 @@ export function bootAlerts(){
    }));if(!data.events.length)events.append(node('p','尚无状态变化。缺数据不会自动判为恢复。'));
    const deliveries=document.getElementById('alert-deliveries');deliveries.replaceChildren(...(data.deliveries||[]).slice(0,30).map(item=>node('div',`${new Date(item.updated_at*1000).toLocaleString()} · ${item.rule} · ${deliveryStatuses[item.status]||item.status} · 尝试 ${item.attempts} 次${item.last_error_code?' · '+item.last_error_code:''}`,'alert-event')));
    if(!(data.deliveries||[]).length)deliveries.append(node('p',data.deliveriesUnavailable?'通知发送历史暂不可用，Outbox 数据库读取失败；告警采样仍会继续。':data.notificationsEnabled?'尚无通知发送记录。':'未配置 Webhook 通知。','diagnostic-note'));
-  }catch(error){if(current())document.getElementById('alert-freshness').textContent='告警采样服务不可用；不能据此判断已恢复。';}
+  }catch(error){if(current()){
+   renderDelivery({status:'unavailable'});
+   document.getElementById('alert-freshness').textContent='告警采样服务不可用；不能据此判断已恢复。';
+  }}
  },()=>!document.getElementById('live-view').hidden&&!['#evaluations','#releases'].includes(location.hash.split('?')[0]),30000);refreshCoordinator.tick();
 }
 if(typeof document!=='undefined')bootAlerts();

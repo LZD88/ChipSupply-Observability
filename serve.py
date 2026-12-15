@@ -111,6 +111,16 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if not head_only:
             self.wfile.write(body)
 
+    def _delivery_stats(self, sampler):
+        queue = getattr(sampler, 'delivery_queue', None)
+        if queue is None:
+            failed = getattr(self.server, 'delivery_initialization_failed', False)
+            return {'status': 'unavailable' if failed else 'disabled'}
+        try:
+            return {'status': 'available', **queue.stats()}
+        except (OSError, sqlite3.Error, ValueError):
+            return {'status': 'unavailable'}
+
     def _dispatch(self, *, head_only=False):
         path = urlsplit(self.path).path
         if path == "/healthz":
@@ -120,6 +130,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                             "application/json; charset=utf-8", head_only=head_only, no_store=True)
                 return
             healthy, payload = sampler.health()
+            payload['outbox'] = self._delivery_stats(sampler)
             self._reply(200 if healthy else 503, json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                         "application/json; charset=utf-8", head_only=head_only, no_store=True)
             return
@@ -129,12 +140,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if path == '/telemetry/alerts':
             sampler=getattr(self.server,'alert_sampler',None)
             payload=sampler.store.snapshot() if sampler else {'sampledAt':None,'rules':[],'events':[],'notificationsEnabled':False,'unavailable':True}
-            if sampler and getattr(sampler,'delivery_queue',None):
+            payload['outbox'] = self._delivery_stats(sampler)
+            if payload['outbox']['status'] == 'available':
                 try:payload['deliveries']=sampler.delivery_queue.snapshot()
                 except (OSError,sqlite3.Error,ValueError):
                     payload['deliveries']=[]
                     payload['deliveriesUnavailable']=True
-            elif getattr(self.server,'delivery_initialization_failed',False):
+            elif payload['outbox']['status'] == 'unavailable':
                 payload['deliveries']=[]
                 payload['deliveriesUnavailable']=True
             self._reply(200,json.dumps(payload,ensure_ascii=False).encode('utf-8'),'application/json; charset=utf-8',head_only=head_only,no_store=True)

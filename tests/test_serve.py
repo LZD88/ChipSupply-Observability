@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from serve import DashboardHandler, SECURITY_HEADERS
 from serve import DashboardServer
 from alerts import AlertSampler
+from alert_outbox import AlertOutbox
 
 
 @contextmanager
@@ -147,7 +148,9 @@ class ProxyTests(unittest.TestCase):
                 clock[0] = 90
                 with self.opener.open(dashboard + '/healthz') as response:
                     self.assertEqual(response.status, 200)
-                    self.assertEqual(json.load(response)['ageSeconds'], 90)
+                    payload = json.load(response)
+                    self.assertEqual(payload['ageSeconds'], 90)
+                    self.assertEqual(payload['outbox']['status'], 'disabled')
                 clock[0] = 91
                 with self.assertRaises(HTTPError) as raised:
                     self.opener.open(dashboard + '/healthz')
@@ -159,7 +162,7 @@ class ProxyTests(unittest.TestCase):
         handler = partial(DashboardHandler, prometheus_url='http://127.0.0.1:1')
         sampler = SimpleNamespace(
             store=SimpleNamespace(snapshot=lambda: {'rules': [], 'events': [], 'notificationsEnabled': True}),
-            delivery_queue=SimpleNamespace(snapshot=lambda: (_ for _ in ()).throw(sqlite3.OperationalError('locked'))),
+            delivery_queue=SimpleNamespace(stats=lambda: {}, snapshot=lambda: (_ for _ in ()).throw(sqlite3.OperationalError('locked'))),
         )
         with running_dashboard(handler) as (dashboard, server):
             server.alert_sampler = sampler
@@ -169,22 +172,28 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(payload['deliveries'], [])
         self.assertTrue(payload['deliveriesUnavailable'])
 
-    def test_alert_api_exposes_durable_delivery_history(self):
-        class Outbox:
-            def snapshot(self):
-                return [{'eventKey': 'event-1', 'rule': 'failure_rate', 'state': 'FIRING',
-                         'status': 'SENT', 'attempts': 1}]
-
+    def test_outbox_status_is_independent_of_sampling_and_history(self):
         with tempfile.TemporaryDirectory() as directory:
+            outbox = AlertOutbox(None, Path(directory) / 'queue.sqlite3', autostart=False)
+            outbox.enqueue([{'eventKey': 'event-one-1234', 'rule': 'failure_rate', 'status': 'FIRING',
+                             'label': '失败率', 'at': '2026-12-12T00:00:00+00:00', 'value': .2, 'samples': 30}])
             sampler = AlertSampler('http://127.0.0.1:1', Path(directory) / 'alerts.json',
-                                   delivery_queue=Outbox())
+                                   fetcher=lambda: {}, delivery_queue=outbox)
+            sampler.sample()
             handler = partial(DashboardHandler, prometheus_url='http://127.0.0.1:1')
             with running_dashboard(handler) as (dashboard, server):
                 server.alert_sampler = sampler
                 with self.opener.open(dashboard + '/telemetry/alerts') as response:
                     payload = json.load(response)
+                with self.opener.open(dashboard + '/healthz') as response:
+                    self.assertEqual(json.load(response)['outbox']['backlog'], 1)
+                outbox.path = Path(directory) / 'missing.sqlite3'
+                with self.opener.open(dashboard + '/healthz') as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(json.load(response)['outbox'], {'status': 'unavailable'})
         self.assertTrue(payload['notificationsEnabled'])
-        self.assertEqual(payload['deliveries'][0]['status'], 'SENT')
+        self.assertEqual(payload['outbox']['pending'], 1)
+        self.assertEqual(payload['deliveries'][0]['status'], 'PENDING')
 
     def test_alert_api_distinguishes_outbox_initialization_failure(self):
         handler = partial(DashboardHandler, prometheus_url='http://127.0.0.1:1')
@@ -199,6 +208,7 @@ class ProxyTests(unittest.TestCase):
                 payload = json.load(response)
         self.assertEqual(payload['deliveries'], [])
         self.assertTrue(payload['deliveriesUnavailable'])
+        self.assertEqual(payload['outbox']['status'], 'unavailable')
 
     def test_quality_proxy_forwards_cookie_is_no_store_and_is_read_only(self):
         FakeAgent.last_cookie = None

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import logging
@@ -240,6 +240,20 @@ class AlertOutbox:
             if self.stop_event.is_set() and not worked:
                 break
             self.stop_event.wait(0 if worked else self.poll_seconds)
+
+    def stats(self):
+        """Read the complete queue, independent of the paged delivery history."""
+        uri = self.path.resolve().as_uri() + '?mode=ro'
+        with closing(sqlite3.connect(uri, uri=True, timeout=.25)) as connection:
+            pending, sending, dead, oldest = connection.execute("""
+                SELECT COUNT(CASE WHEN status='PENDING' THEN 1 END),
+                       COUNT(CASE WHEN status='SENDING' THEN 1 END),
+                       COUNT(CASE WHEN status='DEAD' THEN 1 END),
+                       MIN(CASE WHEN status IN ('PENDING','SENDING') THEN created_at END)
+                FROM alert_outbox WHERE status IN ('PENDING','SENDING','DEAD')
+            """).fetchone()
+        return {'pending': pending, 'sending': sending, 'backlog': pending + sending,
+                'dead': dead, 'oldestWaitSeconds': max(0, int(time.time() - oldest)) if oldest is not None else 0}
 
     def snapshot(self, limit=50):
         limit = max(1, min(int(limit), 200))

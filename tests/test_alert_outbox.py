@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from alert_outbox import AlertOutbox
 
@@ -27,6 +28,31 @@ class Delivery:
 
 
 class AlertOutboxTests(unittest.TestCase):
+    def test_stats_include_older_pending_and_inflight_but_exclude_finished_waits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            delivery = Delivery(ConnectionError())
+            outbox = AlertOutbox(delivery, Path(directory) / 'outbox.sqlite3', max_attempts=1,
+                                 cooldown_seconds=0, autostart=False)
+            self.assertEqual(outbox.stats()['oldestWaitSeconds'], 0)
+            with patch('alert_outbox.time.time', return_value=1000):
+                outbox.enqueue([BASE])
+                outbox.deliver_due_once()
+                delivery.error = None
+                outbox.enqueue([{**BASE, 'eventKey': 'sent-event'}])
+                outbox.deliver_due_once()
+            with patch('alert_outbox.time.time', return_value=1010):
+                outbox.enqueue([{**BASE, 'eventKey': 'sending-event'}])
+            with closing(sqlite3.connect(outbox.path)) as connection:
+                connection.execute("UPDATE alert_outbox SET status='SENDING' WHERE status='PENDING'")
+                connection.commit()
+            with patch('alert_outbox.time.time', return_value=1050):
+                for i in range(51):
+                    outbox.enqueue([{**BASE, 'eventKey': f'queued-event-{i}'}])
+                stats = outbox.stats()
+            self.assertEqual(stats['backlog'], 52)
+            self.assertEqual((stats['pending'], stats['sending'], stats['dead']), (51, 1, 1))
+            self.assertEqual(stats['oldestWaitSeconds'], 40)
+
     def test_success_is_persisted_and_history_excludes_payload(self):
         with tempfile.TemporaryDirectory() as directory:
             delivery = Delivery()
