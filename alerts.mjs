@@ -23,15 +23,22 @@ export function deliveryPresentation(outbox){
  }
  const minutes=Math.floor(oldestWaitSeconds/60);
  const wait=minutes ? `${minutes} 分 ${oldestWaitSeconds%60} 秒` : `${oldestWaitSeconds} 秒`;
- return {tone:dead?'warning':backlog?'pending':'clear',backlog,dead,wait};
+ let tone='clear';
+ if(dead)tone='warning';
+ else if(backlog)tone='pending';
+ return {tone,backlog,dead,wait};
 }
 export function bootAlerts(){
  const host=document.getElementById('alert-rules');if(!host)return;
  const node=(tag,text,cls)=>{const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;return el;};
  const summary=document.getElementById('alert-delivery-summary');
+ let lastSummary;
  function renderDelivery(outbox){
   if(!summary)return;
   const view=deliveryPresentation(outbox);
+  const signature=JSON.stringify(view);
+  if(signature===lastSummary)return;
+  lastSummary=signature;
   summary.hidden=!view;
   if(!view){summary.replaceChildren();return;}
   summary.className='delivery-summary '+view.tone;
@@ -59,7 +66,7 @@ export function bootAlerts(){
    const deliveries=document.getElementById('alert-deliveries');deliveries.replaceChildren(...(data.deliveries||[]).slice(0,30).map(item=>node('div',`${new Date(item.updated_at*1000).toLocaleString()} · ${item.rule} · ${deliveryStatuses[item.status]||item.status} · 尝试 ${item.attempts} 次${item.last_error_code?' · '+item.last_error_code:''}`,'alert-event')));
    if(!(data.deliveries||[]).length)deliveries.append(node('p',data.deliveriesUnavailable?'通知发送历史暂不可用，Outbox 数据库读取失败；告警采样仍会继续。':data.notificationsEnabled?'尚无通知发送记录。':'未配置 Webhook 通知。','diagnostic-note'));
   }catch(error){if(current()){
-   renderDelivery({status:'unavailable'});
+   if(summary&&!summary.hidden)renderDelivery({status:'unavailable'});
    document.getElementById('alert-freshness').textContent='告警采样服务不可用；不能据此判断已恢复。';
   }}
  },()=>!document.getElementById('live-view').hidden&&!['#evaluations','#releases'].includes(location.hash.split('?')[0]),30000);refreshCoordinator.tick();

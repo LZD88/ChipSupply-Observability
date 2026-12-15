@@ -187,6 +187,14 @@ class ProxyTests(unittest.TestCase):
                     payload = json.load(response)
                 with self.opener.open(dashboard + '/healthz') as response:
                     self.assertEqual(json.load(response)['outbox']['backlog'], 1)
+                def busy_reader():
+                    raise sqlite3.OperationalError('locked')
+                sampler.delivery_queue = SimpleNamespace(stats=busy_reader, snapshot=outbox.snapshot)
+                with self.opener.open(dashboard + '/telemetry/alerts') as response:
+                    partial_result = json.load(response)
+                    self.assertEqual(partial_result['outbox']['status'], 'unavailable')
+                    self.assertEqual(partial_result['deliveries'][0]['status'], 'PENDING')
+                sampler.delivery_queue = outbox
                 outbox.path = Path(directory) / 'missing.sqlite3'
                 with self.opener.open(dashboard + '/healthz') as response:
                     self.assertEqual(response.status, 200)

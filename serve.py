@@ -141,7 +141,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             sampler=getattr(self.server,'alert_sampler',None)
             payload=sampler.store.snapshot() if sampler else {'sampledAt':None,'rules':[],'events':[],'notificationsEnabled':False,'unavailable':True}
             payload['outbox'] = self._delivery_stats(sampler)
-            if payload['outbox']['status'] == 'available':
+            if getattr(sampler, 'delivery_queue', None) is not None:
                 try:payload['deliveries']=sampler.delivery_queue.snapshot()
                 except (OSError,sqlite3.Error,ValueError):
                     payload['deliveries']=[]

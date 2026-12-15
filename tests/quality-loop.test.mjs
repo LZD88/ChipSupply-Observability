@@ -5,10 +5,16 @@ test('queue summary distinguishes unavailable delivery from an empty queue',()=>
  const ready={status:'available',backlog:0,dead:0,oldestWaitSeconds:0};
  assert.equal(deliveryPresentation(ready).tone,'clear');
  assert.equal(deliveryPresentation({status:'disabled'}),null);
- assert.equal(deliveryPresentation({status:'unavailable'}).backlog,undefined);
+ const unavailable=deliveryPresentation({status:'unavailable'});
+ assert.equal(unavailable.tone,'warning');
+ assert.ok(unavailable.message);
+ assert.equal(unavailable.backlog,undefined);
+ assert.equal(deliveryPresentation({...ready,backlog:-1}).tone,'warning');
  const active=deliveryPresentation({...ready,backlog:52,oldestWaitSeconds:125});
  assert.equal(active.tone,'pending');
- assert.deepEqual(active.wait.match(/\d+/g),['2','5']);
+ assert.equal(active.backlog,52);
+ assert.match(active.wait,/2\s*分\s*5\s*秒/);
+ assert.match(deliveryPresentation({...ready,backlog:1,oldestWaitSeconds:45}).wait,/45\s*秒/);
  assert.equal(deliveryPresentation({...ready,dead:1}).tone,'warning');
 });
 test('feedback and calibration retain human evidence and small sample limits',()=>{
