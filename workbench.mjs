@@ -206,10 +206,14 @@ async function reviewDraft(reject) {
   await loadFailures();
 }
 let inboxGeneration=0;
-async function loadFailures() {
+function editingFailure() {
+  return !!document.activeElement?.closest('#wb-failures input, #wb-failures select, #wb-failures textarea');
+}
+async function loadFailures({automatic=false}={}) {
   const generation=++inboxGeneration;
+  const stale=()=>generation!==inboxGeneration || (automatic && (busy || editingFailure()));
   const online = await api('/online-failures');
-  if(generation!==inboxGeneration)return;
+  if(stale())return;
   onlineFailures = pendingDrafts(online.items);
   const previous = $('wb-online-source').value;
   const kept=onlineFailures.some(r=>r.request_id===previous);
@@ -219,7 +223,12 @@ async function loadFailures() {
     ...onlineFailures.map(row=>option(row.request_id,`${row.snapshot.question.slice(0,35)} · ${row.request_id.slice(0,8)}`)));
   if(kept)$('wb-online-source').value=previous;
   showDraft(kept);
-  const data = await api(`/failures?page=${failurePage}&size=10`), host = $('wb-failure-list'); host.replaceChildren();
+  const host=$('wb-failure-list');
+  if(automatic && host.querySelector('form[data-unsaved]'))return;
+  const data = await api(`/failures?page=${failurePage}&size=10`);
+  // A field may have changed or gained focus while either read was in flight.
+  if(stale() || (automatic && host.querySelector('form[data-unsaved]')))return;
+  host.replaceChildren();
   for (const item of data.items) {
     const card = node('article', '', 'wb-failure'), title = node('div', '', 'wb-section-title');
     title.append(node('h3', item.title), node('span', ({ OPEN: '待验证', REPLAYING: '重跑中', RESOLVED: '已验证修复' })[item.state], `wb-tag ${item.state === 'RESOLVED' ? 'wb-success' : ''}`)); card.append(title);
@@ -231,7 +240,14 @@ async function loadFailures() {
     const stage=document.createElement('select');stage.setAttribute('aria-label','处理状态');for(const [value,label] of [['OPEN','待处理'],['IN_PROGRESS','处理中'],['READY_FOR_VERIFICATION','待验证']])stage.append(option(value,label));stage.value=triage.status||'OPEN';
     const note=document.createElement('textarea');note.placeholder='处理说明（不含密钥）';note.setAttribute('aria-label','处理说明');note.maxLength=1000;note.value=triage.note||'';
     const save=node('button','保存处理记录','wb-secondary');save.type='submit';save.dataset.maintain='';save.disabled=!catalog.canMaintain;
-    form.append(reason,owner,stage,note,save);form.onsubmit=e=>{e.preventDefault();act(async()=>{await api(`/failures/${item.failure_id}/triage`,'PUT',{revision:triage.revision,reason:reason.value,assignee:owner.value.trim()||null,status:stage.value,note:note.value});message('处理记录已保存，修复结果仍以回放验证为准。');await loadFailures();});};card.append(form);
+    const fields=[reason,owner,stage,note];
+    const saved=fields.map(field=>field.value);
+    form.append(...fields,save);
+    form.oninput=form.onchange=()=>{
+      form.toggleAttribute('data-unsaved',fields.some((field,index)=>field.value!==saved[index]));
+    };
+    form.onsubmit=e=>{e.preventDefault();act(async()=>{await api(`/failures/${item.failure_id}/triage`,'PUT',{revision:triage.revision,reason:reason.value,assignee:owner.value.trim()||null,status:stage.value,note:note.value});message('处理记录已保存，修复结果仍以回放验证为准。');await loadFailures();});};
+    card.append(form);
     const actions = node('div', '', 'wb-footer');
     for (const [label, handler] of [
       ['原始报告', () => openRun(item.source_run_id)],
@@ -324,9 +340,8 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   setInterval(() => {
     if (window.location.hash.split('?')[0] !== '#evaluations' || !catalog || busy || document.hidden) return;
     loadQueue();
-    const editing=document.activeElement?.closest('#wb-failures input, #wb-failures select, #wb-failures textarea');
     const onError=error=>message(error.message,true);
     if (!$('wb-experiment').hidden) loadComparison().catch(onError);
-    else if (!$('wb-failures').hidden && !editing) loadFailures().catch(onError);
+    else if (!$('wb-failures').hidden && !editingFailure()) loadFailures({automatic:true}).catch(onError);
   }, 5000);
 }
