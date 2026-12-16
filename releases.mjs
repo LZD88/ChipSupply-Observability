@@ -9,10 +9,11 @@ async function api(path) {
 export function releaseAdvice(state, observations) {
   const item = observations.releaseAdvice;
   if (!state.canary || !item) return null;
-  if (item.revision !== state.revision || item.releaseId !== state.releaseId)
+  if (!item.releaseId || item.revision == null || item.revision !== state.revision || item.releaseId !== state.releaseId)
     return {title:'继续观察',reason:'试用版本有变化，请刷新后再判断。',tone:'pending'};
   const title = {promote:'全面发布',rollback:'回滚',observe:'继续观察'}[item.action];
-  return {title:title || '继续观察', reason:item.reason, tone:item.action==='rollback'?'firing':'pending'};
+  const tone = {rollback:'firing', promote:'ok', observe:'pending'}[item.action];
+  return {title:title || '继续观察', reason:item.reason, tone:tone || 'pending'};
 }
 export function bootReleaseView() {
   const view = document.getElementById('releases-view'); if (!view) return;
@@ -31,7 +32,8 @@ export function bootReleaseView() {
           node('small', '此建议不会执行发布操作。'));
         status.replaceChildren(banner);
       } else {
-        status.replaceChildren(node('p', state.enabled ? '暂无试用建议，请先在助手中开启小范围试用。' : '发布开关关闭 · 当前仅查看已有记录。'));
+        const hint = state.canary ? '试用进行中，暂无发布建议。' : '请先在助手中开启小范围试用。';
+        status.replaceChildren(node('p', state.enabled ? hint+' · 数据来自 MySQL' : '发布开关关闭 · 当前仅查看已有记录。'));
       }
       const cards = document.getElementById('release-cards'); cards.replaceChildren();
       for (const [title, value, detail] of [['稳定版本', state.stable, '默认使用'], ['试用版本', state.canary || '暂无', `${state.percentage}% 新会话`], ['发布状态', state.status, `修订 ${state.revision}`]]) { const card = node('article', null, 'kpi accent-green'); card.append(node('span', title), node('strong', value), node('small', detail)); cards.append(card); }
