@@ -75,6 +75,9 @@ async function api(path,signal,resource='requests') {
   if(!response.ok) throw new Error(response.status===401?'先登录采购助手，再返回此页刷新。':response.status===403?'当前账号未开通跨账号诊断权限。':response.status===404?'该版本尚未采集此记录，或记录已过期。':`诊断服务暂不可用（${response.status}）`);
   return response.json();
 }
+function liveDiagnosticsVisible(){
+  return !document.getElementById('live-view').hidden && !['#evaluations','#releases'].includes(location.hash.split('?')[0]);
+}
 export function bootDiagnostics() {
   const $=id=>document.getElementById(id);if(!$('route-diagnostics'))return;
   let page=1, sequence=0, detailSequence=0,listController;
@@ -191,29 +194,43 @@ export function bootDiagnostics() {
   const fromHash=()=>{const id=new URLSearchParams(location.hash.split('?')[1]||'').get('requestId');if(id&&/^[a-f0-9-]{36}$/.test(id))detail(id);};
   window.addEventListener('hashchange',()=>{metricRefresh.cancel();listController?.abort();queueMicrotask(()=>{if(!$('live-view').hidden)fromHash();});});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){metricRefresh.cancel();listController?.abort();}});
-  refreshCoordinator.add('diagnostics',async({signal})=>{signal.addEventListener('abort',()=>{metricRefresh.cancel();listController?.abort();},{once:true});await Promise.all([metrics(),load()]);},()=>!$('live-view').hidden&&!['#evaluations','#releases'].includes(location.hash.split('?')[0]));
+  refreshCoordinator.add('diagnostics',async({signal})=>{signal.addEventListener('abort',()=>{metricRefresh.cancel();listController?.abort();},{once:true});await Promise.all([metrics(),load()]);},liveDiagnosticsVisible);
   refreshCoordinator.tick();fromHash();
 }
 const tasks={lookup:'查询业务数据',compare:'采购比价',order:'采购下单',chat:'日常问答',follow_up:'继续审批',other:'其他任务',unknown:'未标记任务'};
 const costReasons={no_samples:'缺少对照样本',missing_prices:'计价不完整',different_basis:'计价口径不同',zero_baseline:'上期均价为零'};
 function amount(currency,value) {
-  if(!currency || !Number.isFinite(value))return '—';
+  if(typeof currency!=='string' || !currency.trim() || !Number.isFinite(value) || value<0)return '—';
   if(value>0 && value<1e-8)return currency+' <0.00000001';
   return currency+' '+value.toLocaleString('zh-CN',{maximumFractionDigits:8,minimumFractionDigits:2});
 }
+function countOrUnknown(value){
+  return Number.isSafeInteger(value) && value>=0 ? value : '—';
+}
+export function emptyCostWindows(total){
+  return [total?.current,total?.previous].every(period=>period?.requests===0 && period.noCalls===0);
+}
 export function costMetrics(period) {
-  const totals=Object.entries(period.subtotals).map(([unit,value])=>amount(unit,value));
+  const subtotals=period?.subtotals;
+  const totals=subtotals && typeof subtotals==='object' && !Array.isArray(subtotals)
+    ? Object.entries(subtotals).map(([unit,value])=>amount(unit,value)) : [];
+  const requests=countOrUnknown(period?.requests);
+  const priced=countOrUnknown(period?.priced);
+  const valid=typeof requests==='number' && requests>0 && typeof priced==='number' && priced<=requests;
   return {
     total:totals.join(' / ') || '—',
-    average:amount(period.currency,period.average),
-    billed:period.priced+'/'+period.requests,
-    coverage:period.requests?(period.priced/period.requests*100).toFixed(1)+'%':'—',
-    calls:period.calls,
+    average:amount(period?.currency,period?.average),
+    billed:priced+'/'+requests,
+    coverage:valid?(priced/requests*100).toFixed(1)+'%':'—',
+    calls:countOrUnknown(period?.calls),
   };
 }
 export function savingsLabel(row) {
-  const rate=row.savingRate;
-  if(row.reason || !Number.isFinite(rate))return {label:'—',note:costReasons[row.reason]||'不可比'};
+  const rate=row?.savingRate,reason=row?.reason;
+  if(reason || !Number.isFinite(rate)){
+    const known=typeof reason==='string' && Object.hasOwn(costReasons,reason);
+    return {label:'—',note:known?costReasons[reason]:'不可比'};
+  }
   if(Math.abs(rate)<1e-10)return {label:'持平',note:'与上期相比'};
   const percent=Math.abs(rate)*100;
   return {label:(rate>0?'节省 ':'增加 ')+(percent<.1?'<0.1':percent.toFixed(1))+'%',
@@ -255,20 +272,31 @@ function bootCosts(){
   if(!$('cost-results'))return;
   let data,dimension='model';
   const buttons=document.querySelectorAll('[data-cost]');
+  const dimensions={
+    model:{empty:'此时段未记录模型调用。',detail:'同一请求使用多个模型时分别计入各模型，行数不相加。'},
+    task:{empty:'此时段未记录任务类型。',detail:'按问题和处理方式归类，历史记录可能未标记。'},
+    route:{empty:'此时段未记录执行路径。',detail:'按实际处理方式归类。'},
+  };
   function group(){
     for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.cost===dimension));
     if(!data)return;
-    const rows=data.groups[dimension];
-    $('cost-groups').replaceChildren(rows.length?renderCostTable(rows,dimension):node('p','此时段未记录模型调用。'));
-    const detail={model:'同一请求使用多个模型时分别计入各模型，行数不相加。',task:'按问题和处理方式归类，历史记录可能未标记。',route:'按实际处理方式归类。'};
-    $('cost-note').textContent=detail[dimension]+'仅统计留存的成功和失败请求。费用按调用时单价估算，只计入完整计价的请求，币种分开统计。未调用模型的请求另计，本期 '+data.total.current.noCalls+' 条，上期 '+data.total.previous.noCalls+' 条。';
+    const {empty,detail}=dimensions[dimension];
+    const source=data.groups?.[dimension];
+    const rows=Array.isArray(source)?source.filter(row=>typeof row?.name==='string'):[];
+    const hint=Array.isArray(source) && !source.length ? empty : '这个分组的数据暂时无法读取。';
+    $('cost-groups').replaceChildren(rows.length?renderCostTable(rows,dimension):node('p',hint));
+    const current=countOrUnknown(data.total?.current?.noCalls);
+    const previous=countOrUnknown(data.total?.previous?.noCalls);
+    $('cost-note').textContent=detail+'仅统计留存的成功和失败请求。费用按调用时单价估算，只计入完整计价的请求，币种分开统计。未调用模型的请求另计，本期 '+current+' 条，上期 '+previous+' 条。';
   }
   function render(){
-    const {current,previous}=data.total;
+    const {current,previous}=data.total??{};
     const a=costMetrics(current),b=costMetrics(previous),delta=savingsLabel(data.total);
-    const time=stamp=>new Date(stamp).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
-    $('cost-period').textContent=(data.allUsers?'全部账号':'我的请求')+' · '+time(data.boundary)+' 至 '+time(data.until)+' · 对比此前 '+data.hours+' 小时';
-    if(!(current.requests+previous.requests+current.noCalls+previous.noCalls)){
+    const time=stamp=>Number.isFinite(Date.parse(stamp))
+      ? new Date(stamp).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}) : '—';
+    const hours=countOrUnknown(data.hours);
+    $('cost-period').textContent=(data.allUsers?'全部账号':'我的请求')+' · '+time(data.boundary)+' 至 '+time(data.until)+' · 对比此前 '+hours+' 小时';
+    if(emptyCostWindows(data.total)){
       $('cost-summary').replaceChildren();
       $('cost-groups').replaceChildren();
       $('cost-note').textContent='';
@@ -308,7 +336,11 @@ function bootCosts(){
     $('cost-note').textContent='';
     $('cost-status').textContent=message;
   }
-  for(const button of buttons)button.onclick=()=>{dimension=button.dataset.cost;group();};
+  for(const button of buttons)button.onclick=()=>{
+    if(!Object.hasOwn(dimensions,button.dataset.cost))return;
+    dimension=button.dataset.cost;
+    group();
+  };
   $('cost-hours').onchange=$('cost-scope').onchange=$('cost-refresh').onclick=()=>{
     clear('正在读取成本记录…');
     latest.run();
@@ -316,6 +348,6 @@ function bootCosts(){
   refreshCoordinator.add('costs',({signal})=>{
     signal.addEventListener('abort',()=>latest.cancel(),{once:true});
     return latest.run();
-  },()=>!$('live-view').hidden && !['#evaluations','#releases'].includes(location.hash.split('?')[0]),60000);
+  },liveDiagnosticsVisible,60000);
 }
 if(typeof document!=='undefined'){bootCosts();bootDiagnostics();}
