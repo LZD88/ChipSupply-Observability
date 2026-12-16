@@ -6,6 +6,14 @@ async function api(path) {
   if (!response.ok) { const error = new Error([401, 403].includes(response.status) ? '请先登录采购助手，并开通 prompt:view 权限。' : `发布记录暂时不可用（${response.status}），请稍后刷新。`); error.status = response.status; throw error; }
   return response.json();
 }
+export function releaseAdvice(state, observations) {
+  const item = observations.releaseAdvice;
+  if (!state.canary || !item) return null;
+  if (item.revision !== state.revision || item.releaseId !== state.releaseId)
+    return {title:'继续观察',reason:'试用版本有变化，请刷新后再判断。',tone:'pending'};
+  const title = {promote:'全面发布',rollback:'回滚',observe:'继续观察'}[item.action];
+  return {title:title || '继续观察', reason:item.reason, tone:item.action==='rollback'?'firing':'pending'};
+}
 export function bootReleaseView() {
   const view = document.getElementById('releases-view'); if (!view) return;
   let generation = 0;
@@ -16,7 +24,15 @@ export function bootReleaseView() {
     try {
       const [state, observations, history] = await Promise.all([api('state'), api('observations'), api('history')]);
       if (generation !== current) return;
-      status.replaceChildren(node('p', state.enabled ? '发布功能已启用 · 数据来自 MySQL，不依赖 Prometheus / Tempo。' : '发布开关关闭 · 当前仅查看已有记录。'));
+      const advice = releaseAdvice(state, observations);
+      if (advice) {
+        const banner = node('div', null, 'alert-rule '+advice.tone);
+        banner.append(node('strong', '发布建议 · '+advice.title), node('div', advice.reason),
+          node('small', '此建议不会执行发布操作。'));
+        status.replaceChildren(banner);
+      } else {
+        status.replaceChildren(node('p', state.enabled ? '暂无试用建议，请先在助手中开启小范围试用。' : '发布开关关闭 · 当前仅查看已有记录。'));
+      }
       const cards = document.getElementById('release-cards'); cards.replaceChildren();
       for (const [title, value, detail] of [['稳定版本', state.stable, '默认使用'], ['试用版本', state.canary || '暂无', `${state.percentage}% 新会话`], ['发布状态', state.status, `修订 ${state.revision}`]]) { const card = node('article', null, 'kpi accent-green'); card.append(node('span', title), node('strong', value), node('small', detail)); cards.append(card); }
       const table = document.getElementById('release-comparison'); table.replaceChildren();
