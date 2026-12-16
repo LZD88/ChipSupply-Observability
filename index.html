@@ -225,7 +225,21 @@
         <div id="wb-failures" class="wb-pane" role="tabpanel" aria-labelledby="wb-tab-failures" hidden>
           <div class="wb-section-title"><div><h2>修好之后，再验证一次</h2><p>在下方报告展开失败场景，点击“保存为回归案例”。重跑沿用原场景和预期结果。</p></div><button id="wb-refresh-failures" type="button" class="wb-secondary">刷新案例</button></div>
           <div id="wb-replay-variant" class="wb-fields"></div>
-          <details class="wb-online-inbox"><summary>从我的线上失败请求保存案例</summary><p class="wb-muted">只显示当前账号最近 30 天的失败请求。选择对应检查场景后，原问题将在固定测试数据中回放，审批仅模拟。</p><form id="wb-online-form"><div class="wb-fields"><label>失败请求<select id="wb-online-source"></select></label><label>修复后应通过哪项检查<select id="wb-online-template"></select></label></div><p id="wb-online-question" class="wb-muted"></p><button class="wb-secondary" type="submit" data-maintain>保存线上失败为回归案例</button></form></details>
+          <section class="wb-online-inbox draft-review">
+            <h3>线上失败 · 待审核用例 <span id="wb-draft-count"></span></h3>
+            <p class="wb-muted">最近 30 天内你的失败请求会自动生成草稿。确认检查场景后才会加入回归库，不会自动执行。</p>
+            <form id="wb-online-form">
+              <div class="wb-fields">
+                <label>待审核的问题<select id="wb-online-source" required></select></label>
+                <label>建议检查场景 · 可调整<select id="wb-online-template" required></select></label>
+              </div>
+              <p id="wb-online-question" class="wb-muted"></p>
+              <div id="wb-review-actions" hidden>
+                <button type="submit" class="wb-primary" data-maintain>通过并加入回归库</button>
+                <button type="button" id="wb-draft-reject" class="wb-secondary" data-maintain>驳回草稿</button>
+              </div>
+            </form>
+          </section>
           <div id="wb-failure-list" class="wb-failure-list"></div>
           <div class="wb-pagination"><button id="wb-failure-prev" type="button" class="wb-secondary">上一页</button><span id="wb-failure-page">第 1 页</span><button id="wb-failure-next" type="button" class="wb-secondary">下一页</button></div>
         </div>

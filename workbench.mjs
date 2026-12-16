@@ -164,11 +164,48 @@ async function loadExperiments() {
   }
   if (select.value) await loadComparison();
 }
+export function pendingDrafts(rows) {
+  return rows.filter(row => ['PENDING','IMPORTING'].includes(row.snapshot.draft?.state));
+}
+function showDraft(keepTemplate=false) {
+  const row=onlineFailures.find(r=>r.request_id===$('wb-online-source').value);
+  const draft=row?.snapshot.draft;
+  const retry=draft?.state==='IMPORTING';
+  const field=$('wb-online-template');
+  if(!keepTemplate || retry)field.value=draft?.scenarioId || '';
+  field.disabled=!row || retry || !catalog.canMaintain;
+  $('wb-online-question').textContent=row ? row.snapshot.question : '';
+  $('wb-review-actions').hidden=!row || !catalog.canMaintain;
+  $('wb-draft-reject').hidden=retry;
+  $('wb-online-form').querySelector('[type=submit]').textContent=retry?'继续完成导入':'通过并加入回归库';
+}
+async function reviewDraft(reject) {
+  const requestId=$('wb-online-source').value;
+  const row=onlineFailures.find(r=>r.request_id===requestId);
+  if(!row || !catalog.canMaintain) return;
+  const scenarioId=$('wb-online-template').value;
+  if(!reject && !scenarioId) throw new Error('请选择检查场景。');
+  if(reject && !window.confirm('驳回后这条草稿将不再进入回归库，确认驳回？'))return;
+  const payload=reject?{requestId,action:'reject'}:{requestId,scenarioId,title:'线上失败回归 · '+(names[scenarioId]||scenarioId)};
+  await api('/online-failures/capture','POST',payload);
+  message(reject?'已驳回这条草稿。':'已加入回归库，需要时可在下方手动重跑。');
+  failurePage=1;
+  await loadFailures();
+}
+let inboxGeneration=0;
 async function loadFailures() {
-  const online = await api('/online-failures'); onlineFailures = online.items;
+  const generation=++inboxGeneration;
+  const online = await api('/online-failures');
+  if(generation!==inboxGeneration)return;
+  onlineFailures = pendingDrafts(online.items);
   const previous = $('wb-online-source').value;
-  $('wb-online-source').replaceChildren(option('', '选择当前账号的失败请求'), ...onlineFailures.map(row => option(row.request_id, `${row.snapshot.question.slice(0, 35)} · ${row.request_id.slice(0, 8)}${row.source_run_id ? ' · 已保存' : ''}`)));
-  if (onlineFailures.some(r => r.request_id === previous)) $('wb-online-source').value = previous;
+  const kept=onlineFailures.some(r=>r.request_id===previous);
+  const count=onlineFailures.length;
+  $('wb-draft-count').textContent=count===50?'50+':String(count);
+  $('wb-online-source').replaceChildren(option('',count?'选择要审核的草稿':'暂无待审草稿'),
+    ...onlineFailures.map(row=>option(row.request_id,`${row.snapshot.question.slice(0,35)} · ${row.request_id.slice(0,8)}`)));
+  if(kept)$('wb-online-source').value=previous;
+  showDraft(kept);
   const data = await api(`/failures?page=${failurePage}&size=10`), host = $('wb-failure-list'); host.replaceChildren();
   for (const item of data.items) {
     const card = node('article', '', 'wb-failure'), title = node('div', '', 'wb-section-title');
@@ -236,7 +273,7 @@ async function initialize() {
   window.dispatchEvent(new CustomEvent('evaluation-capabilities', { detail: { canMaintain: catalog.canMaintain } }));
   $('wb-suite').replaceChildren(...catalog.suites.map((s, i) => option(String(i), `${s.title} · v${s.version}`)));
   for (const [id, prefix] of [['wb-task-variant', 'wb-task'], ['wb-arm-a', 'wb-a'], ['wb-arm-b', 'wb-b'], ['wb-replay-variant', 'wb-replay']]) variantFields($(id), prefix);
-  $('wb-online-template').replaceChildren(...catalog.suites[0].scenarios.map(s => option(s.id, names[s.id] || s.title)));
+  $('wb-online-template').replaceChildren(option('','请选择检查场景'), ...catalog.suites[0].scenarios.map(s => option(s.id, names[s.id] || s.title)));
   $('wb-b-skillVariant').value = 'without-skills';
   renderModes(); access(); $('wb-access').textContent = catalog.canMaintain ? '可创建和管理' : '仅可查看';
   message(catalog.canMaintain ? '先选场景，再开始评测。每份报告都会保留本次使用的版本。' : '当前账号仅可查看报告，管理操作需要评测维护权限。');
@@ -252,8 +289,9 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   $('wb-refresh-experiments').onclick = () => act(loadExperiments); $('wb-experiment-select').onchange = () => act(loadComparison);
   $('wb-compare').onclick = () => act(async () => { const a = $('wb-compare-a').value, b = $('wb-compare-b').value; if (!a || !b || a === b) throw new Error('请选择两份不同的报告'); const [before, after, result] = await Promise.all([api(`/runs/${a}`), api(`/runs/${b}`), api(`/comparisons?baselineRunId=${a}&candidateRunId=${b}`)]); ++comparisonSequence; renderComparison(before, after, result.comparison); });
   $('wb-refresh-failures').onclick = () => act(loadFailures);
-  $('wb-online-source').onchange = () => { $('wb-online-question').textContent = onlineFailures.find(r => r.request_id === $('wb-online-source').value)?.snapshot.question || ''; };
-  $('wb-online-form').onsubmit = event => { event.preventDefault(); act(async () => { const requestId = $('wb-online-source').value; if (!requestId) throw new Error('请选择一条线上失败请求'); const scenarioId = $('wb-online-template').value; await api('/online-failures/capture', 'POST', { requestId, scenarioId, title: `线上失败回归 · ${names[scenarioId] || scenarioId}` }); message('原问题已保存，可选择修复后的版本重跑。回放使用固定测试数据。'); await loadFailures(); }); };
+  $('wb-online-source').onchange=()=>showDraft();
+  $('wb-online-form').onsubmit=event=>{event.preventDefault();act(()=>reviewDraft(false));};
+  $('wb-draft-reject').onclick=()=>act(()=>reviewDraft(true));
   $('wb-failure-prev').onclick = () => act(async () => { failurePage = Math.max(1, failurePage - 1); await loadFailures(); });
   $('wb-failure-next').onclick = () => act(async () => { ++failurePage; await loadFailures(); });
   $('wb-rerun').onclick = () => act(async () => {
