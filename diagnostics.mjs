@@ -244,13 +244,29 @@ function costName(dimension,name) {
 function renderCostTable(rows,dimension) {
   const table=node('table');
   const headers=[{model:'模型',task:'任务类型',route:'执行路径'}[dimension],'已计价 / 请求数','估算小计','单次均价','均价变化'];
-  const top=table.createTHead().insertRow();
-  for(const label of headers)top.append(node('th',label));
+  // Keep native table relationships when narrow screens use a grid for the rows.
+  table.setAttribute('role','table');
+  table.setAttribute('aria-label','按'+headers[0]+'对比费用');
+  const head=table.createTHead();
+  head.setAttribute('role','rowgroup');
+  const top=head.insertRow();
+  top.setAttribute('role','row');
+  headers.forEach((label,index)=>{
+    const column=node('th',label);
+    column.id='cost-column-'+index;
+    column.scope='col';
+    column.setAttribute('role','columnheader');
+    top.append(column);
+  });
   const body=table.createTBody();
-  for(const row of rows){
+  body.setAttribute('role','rowgroup');
+  for(const [rowIndex,row] of rows.entries()){
     const tr=body.insertRow();
+    tr.setAttribute('role','row');
     const heading=node('th',costName(dimension,row.name));
+    heading.id='cost-row-'+rowIndex;
     heading.scope='row';
+    heading.setAttribute('role','rowheader');
     tr.append(heading);
     const a=costMetrics(row.current),b=costMetrics(row.previous),delta=savingsLabel(row);
     const cells=[
@@ -258,9 +274,12 @@ function renderCostTable(rows,dimension) {
       [a.total,'上期 '+b.total],[a.average,'上期 '+b.average],[delta.label,delta.note,delta.tone]
     ];
     cells.forEach(([value,note,tone],index)=>{
-      const cell=node('td',value,tone);
-      cell.dataset.label=headers[index+1];
-      cell.append(node('small',note));
+      const cell=node('td',null,tone);
+      cell.setAttribute('role','cell');
+      cell.headers=heading.id+' '+top.cells[index+1].id;
+      const label=node('span',headers[index+1],'cost-cell-label');
+      label.setAttribute('aria-hidden','true');
+      cell.append(label,value,node('small',note));
       tr.append(cell);
     });
   }

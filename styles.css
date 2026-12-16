@@ -66,7 +66,7 @@
 .cost-analysis button:hover{background:#f0f8f6}
 .cost-analysis button[aria-pressed=true]{background:#17664f;border-color:#17664f;color:#fff}
 #cost-status{color:#485e73;font-size:14px}
-#cost-status:empty{display:none}
+#cost-status:empty{margin:0}
 #cost-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid #dbe7e4;border-radius:12px;overflow:hidden;background:#f6faf9}
 #cost-summary article{padding:16px;display:grid;align-content:start;gap:7px;overflow-wrap:anywhere;color:#38574d;font-size:14px}
 #cost-summary strong{font-size:clamp(16px,2.2cqi,24px);line-height:1.35;color:#173e32}
@@ -77,6 +77,7 @@
 #cost-groups th,#cost-groups td{padding:12px 10px;vertical-align:top;font-size:14px;overflow-wrap:anywhere;line-height:1.5;border-bottom:1px solid #e5ebed}
 #cost-groups thead th{font-size:13px;background:#f4f7fa;font-weight:600;color:#485e73}
 #cost-groups tbody th{font-weight:600}
+#cost-groups .cost-cell-label{display:none}
 .cost-analysis small{display:block;font-size:13px;color:#526877;line-height:1.5}
 #cost-note{margin-top:12px}
 @container (max-width:800px){
@@ -87,15 +88,15 @@
   #cost-groups tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0;border:1px solid #dce6ed;border-radius:10px}
   #cost-groups tbody th{grid-column:1/-1;background:#f6faf9;border-radius:10px 10px 0 0}
   #cost-groups td{border:0;padding:10px}
-  #cost-groups td:before{display:block;content:attr(data-label);color:#526877;font-size:13px;margin-bottom:3px}
+  #cost-groups .cost-cell-label{display:block;color:#526877;font-size:13px;margin-bottom:3px}
   .cost-analysis button,.cost-controls select{padding:8px 9px;font-size:13px}
 }
 @container (max-width:440px){
-  .cost-controls{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+  .cost-controls{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto auto}
   .cost-controls select{width:100%;min-width:0;padding-inline:6px}
   .cost-switch{gap:4px}.cost-switch button{flex:auto;padding:8px 3px}
 }
-@container (max-width:280px){.cost-controls{grid-template-columns:minmax(0,1fr) auto}#cost-scope{grid-column:1/-1}}
+@container (max-width:325px){.cost-controls{grid-template-columns:minmax(0,1fr) auto}#cost-scope{grid-column:1/-1}}
 .draft-review h3{margin:0;font-size:16px}.draft-review h3 span{color:#12644f;background:#d8efe7;border-radius:20px;padding:3px 10px}
 #wb-online-question{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;color:var(--text)}
 #wb-review-actions{display:flex;flex-wrap:wrap;gap:10px}

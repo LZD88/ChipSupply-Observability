@@ -95,7 +95,7 @@
         <div><h2 id="cost-title">Agent 成本分析</h2><p id="cost-period" class="diagnostic-note"></p></div>
         <div class="cost-controls">
           <select id="cost-scope" aria-label="成本统计账号">
-            <option value="false">我的请求</option><option value="true">全部账号</option>
+            <option value="false">我的请求</option><option value="true">全部账号（需授权）</option>
           </select>
           <select id="cost-hours" aria-label="成本对比时段">
             <option value="1">最近 1 小时</option><option value="6">最近 6 小时</option>
@@ -104,7 +104,7 @@
           <button id="cost-refresh" type="button">刷新</button>
         </div>
       </div>
-      <p id="cost-status" role="status">正在读取成本记录…</p>
+      <p id="cost-status" role="status" aria-atomic="true">正在读取成本记录…</p>
       <div id="cost-results" hidden>
         <div id="cost-summary"></div>
         <div class="cost-switch" role="group" aria-label="成本分组">
