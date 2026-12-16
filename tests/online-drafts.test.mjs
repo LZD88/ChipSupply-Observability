@@ -14,4 +14,5 @@ test('approval uses the selected scenario and retry keeps the previously approve
   assert.equal(draftPayload(row,'light-read',false).scenarioId,'light-read');
   row.snapshot.draft.state='IMPORTING';
   assert.equal(draftPayload(row,'',false).scenarioId,'light-chat');
+  assert.equal(draftPayload(row,'light-read',false).scenarioId,'light-chat');
 });

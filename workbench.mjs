@@ -324,7 +324,9 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   setInterval(() => {
     if (window.location.hash.split('?')[0] !== '#evaluations' || !catalog || busy || document.hidden) return;
     loadQueue();
-    const pane = $('wb-experiment').hidden ? $('wb-failures').hidden ? null : loadFailures : loadComparison;
-    if (pane && !$('wb-failures').contains(document.activeElement)) pane().catch(error => message(error.message, true));
+    const editing=document.activeElement?.closest('#wb-failures input, #wb-failures select, #wb-failures textarea');
+    const onError=error=>message(error.message,true);
+    if (!$('wb-experiment').hidden) loadComparison().catch(onError);
+    else if (!$('wb-failures').hidden && !editing) loadFailures().catch(onError);
   }, 5000);
 }
