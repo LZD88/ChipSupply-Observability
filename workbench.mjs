@@ -172,21 +172,34 @@ function showDraft(keepTemplate=false) {
   const draft=row?.snapshot.draft;
   const retry=draft?.state==='IMPORTING';
   const field=$('wb-online-template');
+  field.querySelector('option[data-archived]')?.remove();
   if(!keepTemplate || retry)field.value=draft?.scenarioId || '';
-  field.disabled=!row || retry || !catalog.canMaintain;
+  field.disabled=!row || (retry && !!draft.scenarioId) || !catalog.canMaintain;
+  if(retry && draft.scenarioId && !field.value){
+    const original=option(draft.scenarioId,'原检查场景 · '+draft.scenarioId);
+    original.dataset.archived='';
+    field.add(original);
+    field.value=draft.scenarioId;
+  }
   $('wb-online-question').textContent=row ? row.snapshot.question : '';
   $('wb-review-actions').hidden=!row || !catalog.canMaintain;
   $('wb-draft-reject').hidden=retry;
   $('wb-online-form').querySelector('[type=submit]').textContent=retry?'继续完成导入':'通过并加入回归库';
+}
+export function draftPayload(row, scenarioId, reject) {
+  const {request_id:requestId,snapshot:{draft}}=row;
+  if(reject)return {requestId,action:'reject'};
+  if(draft.state==='IMPORTING' && draft.scenarioId)scenarioId=draft.scenarioId;
+  if(!scenarioId)throw new Error('请选择检查场景。');
+  return {requestId,scenarioId,title:'线上失败回归 · '+(names[scenarioId]||scenarioId)};
 }
 async function reviewDraft(reject) {
   const requestId=$('wb-online-source').value;
   const row=onlineFailures.find(r=>r.request_id===requestId);
   if(!row || !catalog.canMaintain) return;
   const scenarioId=$('wb-online-template').value;
-  if(!reject && !scenarioId) throw new Error('请选择检查场景。');
   if(reject && !window.confirm('驳回后这条草稿将不再进入回归库，确认驳回？'))return;
-  const payload=reject?{requestId,action:'reject'}:{requestId,scenarioId,title:'线上失败回归 · '+(names[scenarioId]||scenarioId)};
+  const payload=draftPayload(row,scenarioId,reject);
   await api('/online-failures/capture','POST',payload);
   message(reject?'已驳回这条草稿。':'已加入回归库，需要时可在下方手动重跑。');
   failurePage=1;
@@ -201,7 +214,7 @@ async function loadFailures() {
   const previous = $('wb-online-source').value;
   const kept=onlineFailures.some(r=>r.request_id===previous);
   const count=onlineFailures.length;
-  $('wb-draft-count').textContent=count===50?'50+':String(count);
+  $('wb-draft-count').textContent=count===online.size?'本页 '+count:String(count);
   $('wb-online-source').replaceChildren(option('',count?'选择要审核的草稿':'暂无待审草稿'),
     ...onlineFailures.map(row=>option(row.request_id,`${row.snapshot.question.slice(0,35)} · ${row.request_id.slice(0,8)}`)));
   if(kept)$('wb-online-source').value=previous;
@@ -308,5 +321,10 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   window.addEventListener('hashchange', () => { if (window.location.hash.split('?')[0] === '#evaluations' && !catalog) act(initialize); });
   $('quality-refresh').addEventListener('click', () => { if (!catalog) act(initialize); });
   if (window.location.hash.split('?')[0] === '#evaluations') act(initialize);
-  setInterval(() => { if (window.location.hash.split('?')[0] === '#evaluations' && catalog && !busy && !document.hidden) { loadQueue(); const pane = $('wb-experiment').hidden ? $('wb-failures').hidden ? null : loadFailures : loadComparison; if (pane && !$('wb-failure-list').contains(document.activeElement)) pane().catch(error => message(error.message, true)); } }, 5000);
+  setInterval(() => {
+    if (window.location.hash.split('?')[0] !== '#evaluations' || !catalog || busy || document.hidden) return;
+    loadQueue();
+    const pane = $('wb-experiment').hidden ? $('wb-failures').hidden ? null : loadFailures : loadComparison;
+    if (pane && !$('wb-failures').contains(document.activeElement)) pane().catch(error => message(error.message, true));
+  }, 5000);
 }
