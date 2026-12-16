@@ -76,7 +76,7 @@ def release_read_path(path):
     return bool(re.fullmatch(r"/api/prompt-releases/(?:state|versions|observations|history|capabilities|versions/[A-Za-z0-9_-]{1,64})", path))
 
 def diagnostic_read_path(path):
-    return bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
+    return path == "/api/diagnostics/costs" or bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
 
 def feedback_evidence_path(path):
     return bool(re.fullmatch(r'/api/feedback/requests/[a-f0-9-]{36}/evidence',path))
