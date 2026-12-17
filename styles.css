@@ -224,6 +224,12 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
 .wb-traffic select { width: 100%; }
 .wb-comparison { overflow-x: auto; padding-top: 12px; border-top: 1px solid #e4eaf2; }
 .wb-comparison > p { color: #63768e; font-size: 13px; line-height: 1.65; }
+.wb-pair-answers { color: #314d62; line-height: 1.65; overflow-wrap: anywhere; }
+.wb-pair-answers details { margin: 12px 0; border: 1px solid #dfe8e5; border-radius: 10px; padding: 14px; }
+.wb-pair-answers summary { cursor: pointer; font-weight: 600; white-space: pre-wrap; }
+.wb-pair-answers article { min-width: 0; background: #f5f8fa; padding: 14px; border-radius: 8px; }
+.wb-pair-answers article:last-child { background: #f0f8f5; }
+.wb-pair-answers article p { white-space: pre-wrap; margin: 8px 0 0; }
 .wb-comparison .quality-table td { word-break: break-word; }
 .wb-changed { background: #f3f7ff; }
 .wb-tag { display: inline-flex; border-radius: 6px; padding: 5px 10px; background: #eef4fc; color: #476c9b; font-size: 12px; white-space: nowrap; }

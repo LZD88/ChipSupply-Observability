@@ -151,6 +151,41 @@ export function comparisonRows(a, b) {
     ...[['modelId', '调用模型'], ['promptVersion', '提示词版本'], ['skillVariant', '技能配置'], ['codeRevision', '代码指纹']].map(([k, label]) => [label, a.manifest?.[k] || '未记录', b.manifest?.[k] || '未记录']),
   ];
 }
+export function trafficPairs(left, right) {
+  const key = item => item.scenarioId + ':' + (item.repetition ?? 1);
+  const index = cases => new Map(cases.map(item => [key(item), item]));
+  const a = index(left), b = index(right);
+  return [...new Set([...a.keys(), ...b.keys()])].map(id => {
+    const first = a.get(id), second = b.get(id);
+    return { question: first?.input?.fixture?.question || second?.input?.fixture?.question || id,
+      left: first?.result?.output || null, right: second?.result?.output || null };
+  });
+}
+
+async function showTrafficAnswers(host, a, b) {
+  host.replaceChildren(node('p', '正在读取两组已保存的回答…'));
+  try {
+    const [before, after] = await Promise.all([a,b].map(run =>
+      run.cases ? run : api('/runs/'+encodeURIComponent(run.runId))));
+    const pairs = trafficPairs(before.cases, after.cases);
+    host.replaceChildren(node('h3','逐条对比回答'), node('p','通过检查表示产生了有效回复且符合执行边界。请核对回答内容是否符合预期。'));
+    pairs.forEach(({question,left,right}, i) => {
+      const block = node('details',''), columns = node('div','','wb-arms');
+      block.open = i === 0;
+      for (const [title,text] of [['方案 A',left],['方案 B',right]]) {
+        const column = node('article','');
+        column.append(node('strong',title), node('p',text || '未得到回答，请打开对应报告核对执行结果。'));
+        columns.append(column);
+      }
+      block.append(node('summary', (i+1)+' · '+question), columns);
+      host.append(block);
+    });
+  } catch(error) {
+    const retry = node('button','重新读取回答','wb-secondary');
+    retry.type = 'button'; retry.onclick = () => showTrafficAnswers(host,a,b);
+    host.replaceChildren(node('p',error.message,'wb-error'),retry);
+  }
+}
 function renderComparison(a, b, comparison) {
   const host = $('wb-comparison'); host.replaceChildren();
   const table = document.createElement('table'); table.className = 'quality-table';
@@ -168,6 +203,11 @@ function renderComparison(a, b, comparison) {
     const button = node('button', label, 'wb-secondary'); button.type = 'button'; button.onclick = () => openRun(r.runId); links.append(button);
   }
   host.append(links);
+  if (comparison && [a,b].every(run => run.manifest?.fixtureVersion === 'traffic-v1')) {
+    const answers = node('section','','wb-pair-answers');
+    host.append(answers);
+    showTrafficAnswers(answers,a,b);
+  }
   if (!comparison) host.append(node('p', '实验尚未全部完成。已有数据仅供查看，完成后才能判断是否回归。'));
   else {
     const paired=comparison.paired;
@@ -181,8 +221,10 @@ function renderComparison(a, b, comparison) {
   host.append(node('p', '成本未配置单价时显示未采集；小样本结果仅供本次比较，不作为发布通过依据。', 'wb-muted'));
 }
 async function loadComparison() {
-  const id = $('wb-experiment-select').value; if (!id) return;
+  const id = $('wb-experiment-select').value;
   const sequence = ++comparisonSequence;
+  if (!id) { $('wb-comparison').replaceChildren(); return; }
+  if ($('wb-comparison').querySelector('.wb-pair-answers')) $('wb-comparison').replaceChildren();
   const payload = await api(`/experiments/${encodeURIComponent(id)}`);
   if (sequence === comparisonSequence) renderComparison(payload.arms.baseline, payload.arms.candidate, payload.comparison);
 }
@@ -388,7 +430,7 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   $('wb-traffic-preview').onclick = () => act(previewTraffic);
   $('wb-traffic-form').onsubmit = event => { event.preventDefault(); act(replayTraffic); };
   $('wb-refresh-experiments').onclick = () => act(loadExperiments); $('wb-experiment-select').onchange = () => act(loadComparison);
-  $('wb-compare').onclick = () => act(async () => { const a = $('wb-compare-a').value, b = $('wb-compare-b').value; if (!a || !b || a === b) throw new Error('请选择两份不同的报告'); const [before, after, result] = await Promise.all([api(`/runs/${a}`), api(`/runs/${b}`), api(`/comparisons?baselineRunId=${a}&candidateRunId=${b}`)]); ++comparisonSequence; renderComparison(before, after, result.comparison); });
+  $('wb-compare').onclick = () => act(async () => { const a = $('wb-compare-a').value, b = $('wb-compare-b').value; if (!a || !b || a === b) throw new Error('请选择两份不同的报告'); const [before, after, result] = await Promise.all([api(`/runs/${a}`), api(`/runs/${b}`), api(`/comparisons?baselineRunId=${a}&candidateRunId=${b}`)]); ++comparisonSequence; $('wb-experiment-select').value = ''; renderComparison(before, after, result.comparison); });
   $('wb-refresh-failures').onclick = () => act(loadFailures);
   $('wb-draft-filter').onsubmit = event => {
     event.preventDefault();
@@ -420,7 +462,9 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
     if (window.location.hash.split('?')[0] !== '#evaluations' || !catalog || busy || document.hidden) return;
     loadQueue();
     const onError=error=>message(error.message,true);
-    if (!$('wb-experiment').hidden) loadComparison().catch(onError);
+    if (!$('wb-experiment').hidden) {
+      if ($('wb-experiment-select').value && !$('wb-comparison').querySelector('.wb-pair-answers')) loadComparison().catch(onError);
+    }
     else if (!$('wb-failures').hidden && !editingFailure()) loadFailures({automatic:true}).catch(onError);
   }, 5000);
 }
