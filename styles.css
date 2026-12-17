@@ -233,6 +233,13 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
 .wb-online-inbox summary { cursor: pointer; color: #356653; font-size: 14px; font-weight: 600; }
 .wb-online-inbox > p { margin-top: 12px; }
 .wb-online-inbox button { margin-top: 14px; }
+.wb-draft-tools, #wb-draft-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wb-draft-tools { justify-content: space-between; margin: 14px 0; }
+#wb-draft-filter { flex: 1 1 360px; max-width: 540px; min-width: 0; }
+#wb-draft-search { flex: 1 1 165px; font: inherit; font-size: 14px; padding: 9px 12px; }
+.wb-draft-tools .wb-pagination { flex-wrap: wrap; gap: 8px; color: #365c54; }
+.wb-draft-tools .wb-pagination, .wb-draft-tools button { margin: 0; }
+.wb-draft-tools button { white-space: nowrap; padding: 9px 12px; }
 .wb-scenarios label:has(input:checked) { background: #f0f8f5; border-color: #a6cfc3; color: #24644f; }
 .wb-scenarios input { accent-color: var(--green); }
 

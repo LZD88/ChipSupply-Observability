@@ -206,23 +206,57 @@ async function reviewDraft(reject) {
   await loadFailures();
 }
 let inboxGeneration=0;
+let draftPage = 1, draftQuery = '';
+
+export function draftSearchPath(page, query) {
+  const params = new URLSearchParams({pending: 'true', page: String(page), size: '50'});
+  if (query.trim()) params.set('q', query.trim());
+  return '/online-failures?' + params;
+}
+
+export function draftPagination({page, size, total}) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  return {pages, previous: page > 1, next: page < pages};
+}
+
+async function loadDrafts(page, query, stale) {
+  const online = await api(draftSearchPath(page, query));
+  if (stale()) return;
+  const paging = draftPagination(online);
+  draftPage = online.page;
+  draftQuery = query;
+  $('wb-draft-prev').disabled = !paging.previous;
+  $('wb-draft-next').disabled = !paging.next;
+  $('wb-draft-page').textContent = `第 ${draftPage} / ${paging.pages} 页`;
+  $('wb-draft-count').textContent = (query ? '匹配 ' : '共 ') + online.total + ' 条';
+  onlineFailures = pendingDrafts(online.items);
+  const previous = $('wb-online-source').value;
+  const kept = onlineFailures.some(r => r.request_id === previous);
+  const empty = query ? '没有匹配的待审草稿' : '暂无待审草稿';
+  $('wb-online-source').replaceChildren(option('', onlineFailures.length ? '选择要审核的草稿' : empty),
+    ...onlineFailures.map(row => option(row.request_id, `${row.snapshot.question.slice(0,35)} · ${row.request_id.slice(0,8)}`)));
+  if (kept) $('wb-online-source').value = previous;
+  showDraft(kept);
+}
+
+function changeDraftPage(page, query = draftQuery) {
+  return act(async () => {
+    // Invalidate any earlier refresh and leave unsaved triage forms untouched.
+    const generation = ++inboxGeneration;
+    const field = $('wb-draft-search');
+    const submitted = field.value;
+    await loadDrafts(page, query, () => generation !== inboxGeneration);
+    if (field.value === submitted) field.value = draftQuery;
+  });
+}
 function editingFailure() {
   return !!document.activeElement?.closest('#wb-failures input, #wb-failures select, #wb-failures textarea');
 }
 async function loadFailures({automatic=false}={}) {
   const generation=++inboxGeneration;
   const stale=()=>generation!==inboxGeneration || (automatic && (busy || editingFailure()));
-  const online = await api('/online-failures');
+  await loadDrafts(draftPage, draftQuery, stale);
   if(stale())return;
-  onlineFailures = pendingDrafts(online.items);
-  const previous = $('wb-online-source').value;
-  const kept=onlineFailures.some(r=>r.request_id===previous);
-  const count=onlineFailures.length;
-  $('wb-draft-count').textContent=count===online.size?'本页 '+count:String(count);
-  $('wb-online-source').replaceChildren(option('',count?'选择要审核的草稿':'暂无待审草稿'),
-    ...onlineFailures.map(row=>option(row.request_id,`${row.snapshot.question.slice(0,35)} · ${row.request_id.slice(0,8)}`)));
-  if(kept)$('wb-online-source').value=previous;
-  showDraft(kept);
   const host=$('wb-failure-list');
   if(automatic && host.querySelector('form[data-unsaved]'))return;
   const data = await api(`/failures?page=${failurePage}&size=10`);
@@ -318,6 +352,13 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   $('wb-refresh-experiments').onclick = () => act(loadExperiments); $('wb-experiment-select').onchange = () => act(loadComparison);
   $('wb-compare').onclick = () => act(async () => { const a = $('wb-compare-a').value, b = $('wb-compare-b').value; if (!a || !b || a === b) throw new Error('请选择两份不同的报告'); const [before, after, result] = await Promise.all([api(`/runs/${a}`), api(`/runs/${b}`), api(`/comparisons?baselineRunId=${a}&candidateRunId=${b}`)]); ++comparisonSequence; renderComparison(before, after, result.comparison); });
   $('wb-refresh-failures').onclick = () => act(loadFailures);
+  $('wb-draft-filter').onsubmit = event => {
+    event.preventDefault();
+    changeDraftPage(1, $('wb-draft-search').value.trim());
+  };
+  $('wb-draft-clear').onclick = () => changeDraftPage(1, '');
+  $('wb-draft-prev').onclick = () => changeDraftPage(Math.max(1, draftPage - 1));
+  $('wb-draft-next').onclick = () => changeDraftPage(draftPage + 1);
   $('wb-online-source').onchange=()=>showDraft();
   $('wb-online-form').onsubmit=event=>{event.preventDefault();act(()=>reviewDraft(false));};
   $('wb-draft-reject').onclick=()=>act(()=>reviewDraft(true));

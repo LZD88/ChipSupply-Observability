@@ -254,6 +254,18 @@
           <section class="wb-online-inbox draft-review">
             <h3>线上失败 · 待审核用例 <span id="wb-draft-count"></span></h3>
             <p class="wb-muted">最近 30 天内你的失败请求会自动生成草稿。确认检查场景后才会加入回归库，不会自动执行。</p>
+            <div class="wb-draft-tools">
+              <form id="wb-draft-filter" role="search" aria-label="待审草稿">
+                <input id="wb-draft-search" type="search" maxlength="100" placeholder="搜索问题或请求编号" aria-label="问题或请求编号">
+                <button type="submit" class="wb-primary">搜索</button>
+                <button type="button" id="wb-draft-clear" class="wb-secondary">清空</button>
+              </form>
+              <nav class="wb-pagination" aria-label="草稿翻页">
+                <button type="button" id="wb-draft-prev" class="wb-secondary" disabled>上一页</button>
+                <span id="wb-draft-page" aria-live="polite">第 1 / 1 页</span>
+                <button type="button" id="wb-draft-next" class="wb-secondary" disabled>下一页</button>
+              </nav>
+            </div>
             <form id="wb-online-form">
               <div class="wb-fields">
                 <label>待审核的问题<select id="wb-online-source" required></select></label>
