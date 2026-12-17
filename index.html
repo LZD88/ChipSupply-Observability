@@ -75,6 +75,10 @@
       <section class="intro"><div><span class="eyebrow">PROMPT RELEASE OBSERVATION</span><h1>提示词发布观测</h1><p>从固定评测到实际请求，查看每个版本的效果与发布依据。</p></div><a href="http://localhost:3000/#prompt-releases">打开提示词管理 ↗</a></section>
       <div id="release-status" role="status"></div>
     <section class="kpi-grid" id="release-cards"></section>
+      <section class="panel release-panel">
+        <div class="effect-heading"><h2>发布前后效果</h2><label>查看发布<select id="effect-release" disabled><option value="">最近一次正式发布</option></select></label></div>
+        <div id="effect-report" aria-live="polite"></div>
+      </section>
       <section class="panel release-panel"><h2>过去 24 小时 · 同窗对比</h2><p>成功率反映请求完成情况；每组至少 20 个完整请求才满足推广样本门槛。无 usage 的请求不计为零成本。</p><div class="table-scroll"><table id="release-comparison"></table></div><div id="release-pending"></div></section>
       <section class="panel release-panel"><h2>门禁证据与发布时间线</h2><div id="release-history"></div></section>
     </div>

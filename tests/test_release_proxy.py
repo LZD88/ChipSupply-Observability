@@ -18,6 +18,14 @@ class ReleaseProxyTests(unittest.TestCase):
             with opener.open(Request(dashboard+'/api/prompt-releases/state', headers={'Cookie':'deepagent_session=opaque'})) as response:
                 self.assertIn('no-store', response.headers['Cache-Control'])
                 self.assertEqual(json.load(response)['path'], '/api/prompt-releases/state')
+            report = '/api/prompt-releases/report?releaseId=demo'
+            with opener.open(Request(dashboard+report, headers={'Cookie':'deepagent_session=opaque'})) as response:
+                self.assertEqual(json.load(response)['path'], report)
+                self.assertIn('no-store', response.headers['Cache-Control'])
+            with self.assertRaises(HTTPError) as denied:
+                opener.open(Request(dashboard+report, method='POST', data=b'{}'))
+            self.assertEqual(denied.exception.code, 405)
+            denied.exception.close()
             for method in ('POST','PUT','PATCH','DELETE'):
                 with self.assertRaises(HTTPError) as raised:
                     opener.open(Request(dashboard+'/api/prompt-releases/canary',method=method,data=b'{}'))
