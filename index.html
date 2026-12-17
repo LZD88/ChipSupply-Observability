@@ -245,6 +245,19 @@
         <div id="wb-experiment" class="wb-pane" role="tabpanel" aria-labelledby="wb-tab-experiment" hidden>
           <div class="wb-section-title"><div><h2>哪个方案表现更好？</h2><p>两组使用“新建评测”中选定的相同场景。每次优先改变一个变量。</p></div></div>
           <form id="wb-experiment-form"><div class="wb-arms"><fieldset><legend>方案 A · 对照组</legend><div id="wb-arm-a" class="wb-fields"></div></fieldset><fieldset><legend>方案 B · 新方案</legend><div id="wb-arm-b" class="wb-fields"></div></fieldset></div><div class="wb-footer"><span>新实验运行当前代码；代码修改前后的效果可在下方选择历史报告比较。</span><button class="wb-primary" type="submit" data-maintain>开始两组实验</button></div></form>
+          <section class="wb-traffic" id="wb-traffic" hidden>
+            <div class="wb-footer"><h3>线上问题回放</h3><button type="button" class="wb-secondary" id="wb-traffic-preview" data-maintain>预览我的问题</button></div>
+            <p>从你最近 7 天更新的会话中抽取最多 10 条问题，自动遮盖常见敏感信息。预览不调用模型。</p>
+            <form id="wb-traffic-form" hidden>
+              <div class="wb-scenarios" id="wb-traffic-items"></div>
+              <div class="wb-comparison-controls">
+                <label>对照版本<select id="wb-traffic-a"></select></label>
+                <label>新版本<select id="wb-traffic-b" required></select></label>
+              </div>
+              <div class="wb-footer"><span>勾选 1–5 条并检查脱敏结果。两组使用默认模型、当前技能和隔离测试数据，不操作真实订单。</span><button type="submit" class="wb-primary" data-maintain>确认并回放</button></div>
+            </form>
+            <p role="status" id="wb-traffic-status"></p>
+          </section>
           <div class="wb-comparison-controls"><label>已有实验<select id="wb-experiment-select"><option value="">选择已有实验</option></select></label><button id="wb-refresh-experiments" type="button" class="wb-secondary">刷新实验</button></div>
           <div class="wb-comparison-controls"><label>历史报告 A<select id="wb-compare-a"></select></label><label>历史报告 B<select id="wb-compare-b"></select></label><button id="wb-compare" type="button" class="wb-secondary">比较报告</button></div>
           <div id="wb-comparison" class="wb-comparison"><p>创建两组实验，或选择两份相同场景的报告开始比较。</p></div>

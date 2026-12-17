@@ -71,6 +71,41 @@ function variantFields(host, prefix) {
 function variant(prefix) {
   return { promptVersion: $(`${prefix}-promptVersion`).value || null, modelId: $(`${prefix}-modelId`).value || null, skillVariant: $(`${prefix}-skillVariant`).value };
 }
+export function trafficRequest(sampleIds, a, b) {
+  if (!sampleIds.length || sampleIds.length > 5 || new Set(sampleIds).size !== sampleIds.length)
+    throw new Error('请勾选 1–5 条不同的问题');
+  if (!b || a === b) throw new Error('请选择两个不同的提示词版本');
+  return { sampleIds, confirmed: true, baseline: { promptVersion: a || null }, candidate: { promptVersion: b } };
+}
+async function previewTraffic() {
+  const list = $('wb-traffic-items'), status = $('wb-traffic-status');
+  list.replaceChildren();
+  $('wb-traffic-form').hidden = true;
+  status.textContent = '';
+  const { items } = await api('/traffic-samples');
+  if (!items.length) { status.textContent = '近期没有可用的问题。'; return; }
+  for (const {sampleId, question} of items) {
+    const label = node('label', ''), check = node('input', '');
+    check.type = 'checkbox'; check.value = sampleId;
+    label.append(check, node('span', question)); list.append(label);
+  }
+  const versions = () => catalog.prompts.map(p => option(p.version, (p.change_note || '未命名') + ' · ' + p.version));
+  $('wb-traffic-a').replaceChildren(option('', '当前正式版'), ...versions());
+  $('wb-traffic-b').replaceChildren(option('', '选择要测试的版本'), ...versions());
+  $('wb-traffic-form').hidden = false;
+}
+async function replayTraffic() {
+  const ids = [...$('wb-traffic-items').querySelectorAll('input:checked')].map(input => input.value);
+  const body = trafficRequest(ids, $('wb-traffic-a').value, $('wb-traffic-b').value);
+  if (!window.confirm(`请确认这 ${ids.length} 条问题已无敏感信息。两版都会发送给评测模型并产生费用，结果对评测人员可见。继续吗？`)) return;
+  const result = await api('/experiments', 'POST', body);
+  $('wb-traffic-form').hidden = true;
+  $('wb-traffic-items').replaceChildren();
+  $('wb-traffic-status').textContent = '回放已排队，可在下方查看两组结果。';
+  await loadExperiments();
+  $('wb-experiment-select').value = result.experimentId;
+  await loadComparison();
+}
 function task() {
   const suite = catalog.suites[Number($('wb-suite').value)];
   const scenarioIds = [...$('wb-scenarios').querySelectorAll('input:checked')].map(n => n.value);
@@ -338,6 +373,7 @@ async function initialize() {
   for (const [id, prefix] of [['wb-task-variant', 'wb-task'], ['wb-arm-a', 'wb-a'], ['wb-arm-b', 'wb-b'], ['wb-replay-variant', 'wb-replay']]) variantFields($(id), prefix);
   $('wb-online-template').replaceChildren(option('','请选择检查场景'), ...catalog.suites[0].scenarios.map(s => option(s.id, names[s.id] || s.title)));
   $('wb-b-skillVariant').value = 'without-skills';
+  $('wb-traffic').hidden = !catalog.canMaintain;
   renderModes(); access(); $('wb-access').textContent = catalog.canMaintain ? '可创建和管理' : '仅可查看';
   message(catalog.canMaintain ? '先选场景，再开始评测。每份报告都会保留本次使用的版本。' : '当前账号仅可查看报告，管理操作需要评测维护权限。');
   await Promise.all([loadExperiments(), loadFailures()]);
@@ -349,6 +385,8 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   $('wb-select-all').onclick = () => { const inputs = [...$('wb-scenarios').querySelectorAll('input')], all = inputs.every(n => n.checked); inputs.forEach(n => { n.checked = !all; }); };
   $('wb-task-form').onsubmit = event => { event.preventDefault(); act(async () => { const result = await api('/tasks', 'POST', task()); message('评测已排队，下方会自动显示进度和结果。'); openRun(result.runId); await loadExperiments(); }); };
   $('wb-experiment-form').onsubmit = event => { event.preventDefault(); act(async () => { const result = await api('/experiments', 'POST', { task: task(), baseline: variant('wb-a'), candidate: variant('wb-b') }); message('两组实验已排队，将使用相同场景分别验证。'); await loadExperiments(); $('wb-experiment-select').value = result.experimentId; await loadComparison(); openRun(result.baselineRunId); }); };
+  $('wb-traffic-preview').onclick = () => act(previewTraffic);
+  $('wb-traffic-form').onsubmit = event => { event.preventDefault(); act(replayTraffic); };
   $('wb-refresh-experiments').onclick = () => act(loadExperiments); $('wb-experiment-select').onchange = () => act(loadComparison);
   $('wb-compare').onclick = () => act(async () => { const a = $('wb-compare-a').value, b = $('wb-compare-b').value; if (!a || !b || a === b) throw new Error('请选择两份不同的报告'); const [before, after, result] = await Promise.all([api(`/runs/${a}`), api(`/runs/${b}`), api(`/comparisons?baselineRunId=${a}&candidateRunId=${b}`)]); ++comparisonSequence; renderComparison(before, after, result.comparison); });
   $('wb-refresh-failures').onclick = () => act(loadFailures);
