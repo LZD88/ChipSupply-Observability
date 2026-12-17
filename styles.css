@@ -236,6 +236,12 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
 .attribution-list summary { cursor: pointer; color: #185e50; font-size: 14px; font-weight: 600; }
 .attribution-list > div { display: flex; align-items: center; gap: 12px; padding: 12px 0 4px; flex-wrap: wrap; font-size: 13px; color: #314359; }
 .attribution-list > div span { flex: 1 1 260px; overflow-wrap: anywhere; }
+#cost-drilldown { margin: 15px 0 0; border: 1px solid #cce1dc; padding: 16px; border-radius: 10px; background: #f7fbfa; }
+#cost-drilldown > .wb-secondary { margin-left: 12px; }
+.cost-request { display:flex; width:100%; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border:0; border-top:1px solid #dce9e6; background:transparent; padding:12px 4px; font:inherit; font-size:13px; color:#324757; cursor:pointer; }
+.cost-request:hover, .cost-request:focus-visible { background:#e1f1eb; }
+.cost-request span:last-child { color:#096552; font-weight:600; }
+.cost-model-link { background:none; border:0; padding:4px 0; text-align:left; color:#12654e; font:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:4px; overflow-wrap:anywhere; }
 .wb-online-inbox button { margin-top: 14px; }
 .wb-draft-tools, #wb-draft-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wb-draft-tools { justify-content: space-between; margin: 14px 0; }

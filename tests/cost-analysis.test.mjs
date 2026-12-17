@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {costMetrics,savingsLabel,emptyCostWindows} from '../diagnostics.mjs';
+import {costQuery,costMetrics,savingsLabel,emptyCostWindows} from '../diagnostics.mjs';
+
+test('费用明细沿用原时间窗和范围，模型名不改变查询参数',()=>{
+  const query = new URLSearchParams(costQuery('chat +&A',{boundary:'start',until:'end',allUsers:false}));
+  assert.deepEqual(Object.fromEntries(query),{model:'chat +&A',start:'start',end:'end',all_users:'false'});
+});
 
 test('separate currencies and unknown prices never read as zero cost',()=>{
   const base={priced:2,requests:3,calls:5,subtotals:{USD:.00014,CNY:.2},average:null,currency:null};

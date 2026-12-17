@@ -191,6 +191,10 @@ export function bootDiagnostics() {
     load();metrics();$('request-alert-context').scrollIntoView({behavior:'smooth',block:'start'});
     $('request-alert-context').focus({preventScroll:true});
   });
+  window.addEventListener('cost-request-selected', event => {
+    detail(event.detail);
+    $('diagnostic-detail').scrollIntoView({block:'start', behavior:'smooth'});
+  });
   const fromHash=()=>{const id=new URLSearchParams(location.hash.split('?')[1]||'').get('requestId');if(id&&/^[a-f0-9-]{36}$/.test(id))detail(id);};
   window.addEventListener('hashchange',()=>{metricRefresh.cancel();listController?.abort();queueMicrotask(()=>{if(!$('live-view').hidden)fromHash();});});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){metricRefresh.cancel();listController?.abort();}});
@@ -241,7 +245,11 @@ function costName(dimension,name) {
   const labels=dimension==='task'?tasks:routes;
   return Object.hasOwn(labels,name)?labels[name]:'未分类';
 }
-function renderCostTable(rows,dimension) {
+export function costQuery(model, data) {
+  return '?' + new URLSearchParams({model, start:data.boundary, end:data.until, all_users:String(data.allUsers)});
+}
+
+function renderCostTable(rows,dimension,inspect) {
   const table=node('table');
   const headers=[{model:'模型',task:'任务类型',route:'执行路径'}[dimension],'已计价 / 请求数','估算小计','单次均价','均价变化'];
   // Keep native table relationships when narrow screens use a grid for the rows.
@@ -264,6 +272,13 @@ function renderCostTable(rows,dimension) {
     const tr=body.insertRow();
     tr.setAttribute('role','row');
     const heading=node('th',costName(dimension,row.name));
+    if (dimension === 'model' && row.current?.priced > 0) {
+      const button = node('button', heading.textContent + ' ↗', 'cost-model-link');
+      button.type = 'button';
+      button.title = '按费用查看本期请求和调用链';
+      button.onclick = () => inspect(row.name);
+      heading.replaceChildren(button);
+    }
     heading.id='cost-row-'+rowIndex;
     heading.scope='row';
     heading.setAttribute('role','rowheader');
@@ -296,14 +311,49 @@ function bootCosts(){
     task:{empty:'此时段未记录任务类型。',detail:'按问题和处理方式归类，历史记录可能未标记。'},
     route:{empty:'此时段未记录执行路径。',detail:'按实际处理方式归类。'},
   };
+  let detailTicket = 0;
+  const panel = $('cost-drilldown');
+  function resetDetails() {
+    ++detailTicket;
+    panel.hidden = true;
+    panel.replaceChildren();
+  }
+  async function inspect(model) {
+    const ticket = ++detailTicket;
+    panel.hidden = false;
+    panel.replaceChildren(node('p','正在读取高成本请求…'));
+    panel.scrollIntoView({block:'nearest'});
+    try {
+      const result = await api(costQuery(model,data), AbortSignal.timeout(15000), 'costs');
+      if(ticket !== detailTicket) return;
+      const close = node('button','收起','wb-secondary');
+      close.type = 'button';
+      close.onclick = resetDetails;
+      panel.replaceChildren(node('strong',model+' · 本期高成本请求'), close,
+        node('p','每种币种最多列出前 10 条，仅计该模型费用。未完整计价 '+result.excluded+' 条。','diagnostic-note'));
+      if(!result.items.length) panel.append(node('p','当前范围内没有完整计价的请求。'));
+      for(const item of result.items){
+        const row = node('button',null,'cost-request');
+        row.type = 'button';
+        row.append(node('strong',amount(item.currency,item.amount)),
+          node('span',new Date(item.createdAt).toLocaleString('zh-CN')+' · '+(routes[item.route]||item.route)+' · '+item.calls+' 次调用'),
+          node('span',item.requestId.slice(0,8)+' · 查看调用链 →'));
+        row.onclick = () => window.dispatchEvent(new CustomEvent('cost-request-selected',{detail:item.requestId}));
+        panel.append(row);
+      }
+    } catch(error) {
+      if(ticket===detailTicket) panel.replaceChildren(node('p',error.message||'请求暂时不可用','wb-error'));
+    }
+  }
   function group(){
+    resetDetails();
     for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.cost===dimension));
     if(!data)return;
     const {empty,detail}=dimensions[dimension];
     const source=data.groups?.[dimension];
     const rows=Array.isArray(source)?source.filter(row=>typeof row?.name==='string'):[];
     const hint=Array.isArray(source) && !source.length ? empty : '这个分组的数据暂时无法读取。';
-    $('cost-groups').replaceChildren(rows.length?renderCostTable(rows,dimension):node('p',hint));
+    $('cost-groups').replaceChildren(rows.length?renderCostTable(rows,dimension,inspect):node('p',hint));
     const current=countOrUnknown(data.total?.current?.noCalls);
     const previous=countOrUnknown(data.total?.previous?.noCalls);
     $('cost-note').textContent=detail+'仅统计留存的成功和失败请求。费用按调用时单价估算，只计入完整计价的请求，币种分开统计。未调用模型的请求另计，本期 '+current+' 条，上期 '+previous+' 条。';
@@ -347,6 +397,7 @@ function bootCosts(){
     }
   });
   function clear(message){
+    resetDetails();
     data=null;
     $('cost-results').hidden=true;
     $('cost-period').textContent='';
