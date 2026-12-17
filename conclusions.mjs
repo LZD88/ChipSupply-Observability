@@ -9,9 +9,37 @@ export function conclusionText(report,comparison){
  else if(comparison.comparison?.paired){const p=comparison.comparison.paired;parts.push(`配对 ${p.pairedCount} · 改善 ${p.improved} · 退步 ${p.regressed}${p.sufficient?'':' · 样本较少'}`);}
  return parts.join('；');
 }
+const sources = {model:'模型', prompt:'提示词', tool:'工具调用', data:'数据源', timeout:'超时', other:'执行状态', unknown:'待排查'};
+export function attributionRows(analysis) {
+  return (analysis?.attributions || []).map(item => ({
+    label: (sources[item.category] || '待排查') + (item.inferred ? ' · 线索' : ''),
+    caseKey: item.scenarioId + ':' + item.repetition,
+    detail: item.scenarioId + ' · 第 ' + item.repetition + ' 次 · ' + item.evidence,
+  }));
+}
+function renderAttribution(host, analysis) {
+  const rows = attributionRows(analysis);
+  if (!rows.length) return;
+  const section = node('details', '', 'attribution-list');
+  section.open = rows.length <= 3;
+  section.append(node('summary', '失败归因 · ' + rows.length + ' 条记录'));
+  for (const row of rows) {
+    const item = node('div');
+    const button = node('button', '查看证据', 'wb-secondary');
+    button.type = 'button';
+    button.onclick = () => {
+      const target = document.querySelector('[data-case-key="' + CSS.escape(row.caseKey) + '"]');
+      if (target) { target.open = true; target.scrollIntoView({block:'center'}); }
+    };
+    item.append(node('strong', row.label), node('span', row.detail), button);
+    section.append(item);
+  }
+  host.append(section);
+}
 export function renderConclusion(host,report,comparison){
  if(!host)return;host.replaceChildren(node('h3',conclusionText(report,comparison)));
  for(const [key,count] of Object.entries(report.analysis?.failureGroups||{}))host.append(node('span',`${groups[key]||key} ${count}`,'conclusion-tag'));
+ renderAttribution(host,report.analysis);
  const pairs=comparison?.comparison?.paired;
  if(pairs)host.append(node('p',`未配对：基线 ${pairs.baselineUnmatched} / 当前 ${pairs.candidateUnmatched}。耗时均值差 ${pairs.latencyMeanDeltaMs==null?'未采集':pairs.latencyMeanDeltaMs.toFixed(0)+' ms'}${pairs.latencyInterval?`，95% 描述区间 ${pairs.latencyInterval.low.toFixed(0)}～${pairs.latencyInterval.high.toFixed(0)} ms`:'，配对耗时不足 5 个，不展示区间'}。`,'diagnostic-note'));
  for(const metric of comparison?.comparison?.metricDeltas||[]){if(metric.name==='estimated_model_cost')host.append(node('p',metric.comparable&&metric.delta!=null?`同口径主执行费用：${metric.before.toFixed(6)} → ${metric.after.toFixed(6)}，变化 ${metric.delta>=0?'+':''}${metric.delta.toFixed(6)}（币种见费用指标）。`:`费用变化：${metric.reason||'缺少可比较费用，不能计算节省率'}`,'diagnostic-note'));}

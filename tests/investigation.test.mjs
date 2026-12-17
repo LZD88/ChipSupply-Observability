@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {timelineRows} from '../investigation.mjs';import {routeQueries} from '../diagnostics.mjs';import {conclusionText} from '../conclusions.mjs';import {metricPresentation} from '../quality.mjs';
+import {timelineRows} from '../investigation.mjs';import {routeQueries} from '../diagnostics.mjs';import {conclusionText,attributionRows} from '../conclusions.mjs';import {metricPresentation} from '../quality.mjs';
 import {readFetch} from '../read-fetch.mjs';
 test('transport retry is bounded and never repeats a write',async()=>{
  const original=global.fetch;let count=0;global.fetch=async()=>{count++;if(count===1)throw new TypeError('network');return {ok:true};};
@@ -18,4 +18,12 @@ test('known subtotal and judge expenses use identical accounting presentation',(
  const accounting={accountingVersion:'invocation-v2',knownCosts:{CNY:.1,USD:.2},costState:'partial',modelCalls:2,usageCalls:2,accountingScopes:['agent-only']};
  const result=metricPresentation({name:'estimated_model_cost',accounting});assert.match(result.value,/小计/);assert.match(result.value,/CNY/);assert.match(result.value,/USD/);
  assert.match(metricPresentation({name:'advisory_review_cost',accounting:{...accounting,costState:'not-applicable'}}).value,/未调用/);
+});
+
+test('归因保留执行轮次、未知原因和推断标记', () => {
+  assert.deepEqual(attributionRows({}), []);
+  const [row] = attributionRows({attributions:[{category:'prompt',inferred:true,scenarioId:'demo',repetition:2,evidence:'test'}]});
+  assert.equal(row.caseKey,'demo:2');
+  assert.match(row.label,/线索/);
+  assert.match(row.detail,/test/);
 });

@@ -232,6 +232,10 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
 .wb-online-inbox { border: 1px solid #dce6ed; border-radius: 8px; padding: 14px 16px; margin-bottom: 20px; }
 .wb-online-inbox summary { cursor: pointer; color: #356653; font-size: 14px; font-weight: 600; }
 .wb-online-inbox > p { margin-top: 12px; }
+.attribution-list { margin: 14px 0; background: #fff; border: 1px solid #dce7e3; border-radius: 10px; padding: 12px 16px; }
+.attribution-list summary { cursor: pointer; color: #185e50; font-size: 14px; font-weight: 600; }
+.attribution-list > div { display: flex; align-items: center; gap: 12px; padding: 12px 0 4px; flex-wrap: wrap; font-size: 13px; color: #314359; }
+.attribution-list > div span { flex: 1 1 260px; overflow-wrap: anywhere; }
 .wb-online-inbox button { margin-top: 14px; }
 .wb-draft-tools, #wb-draft-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wb-draft-tools { justify-content: space-between; margin: 14px 0; }
