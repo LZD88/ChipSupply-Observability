@@ -1,13 +1,30 @@
 const labels={PENDING_REVIEW:'有样本待复核',INCOMPLETE:'评测尚未完整结束',NEEDS_ATTENTION:'有问题需要处理',PASSED_OBSERVED:'本次样本通过',NO_SAMPLES:'尚无有效样本'};
 const groups={environment:'环境/依赖',quality:'回答或业务结果',safety:'安全与审批',timeout:'超时',budget:'超预算',cancelled:'取消'};
 const node=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n;};
+export function pairedText(pair) {
+ const parts = [`配对 ${pair.pairedCount}`, `改善 ${pair.improved}`, `退步 ${pair.regressed}`];
+ if (pair.executionErrorPairs) parts.push(`执行异常 ${pair.executionErrorPairs} 对`);
+ if (pair.pendingPairs) parts.push(`待复核 ${pair.pendingPairs} 对`);
+ if (!pair.sufficient) parts.push('样本较少');
+ return parts.join(' · ');
+}
+
+export function latencyText(pair) {
+ const count = pair.latencyPairs ?? 0;
+ const excluded = pair.latencyExcluded ? `，排除 ${pair.latencyExcluded} 对` : '';
+ if (!count || pair.latencyMeanDeltaMs == null) return '无可比较的回答耗时' + excluded;
+ const interval = pair.latencyInterval;
+ const suffix = interval ? `，95% 描述区间 ${interval.low.toFixed(0)}～${interval.high.toFixed(0)} ms` : '，不足 5 对，不展示区间';
+ return `耗时均值差 ${pair.latencyMeanDeltaMs.toFixed(0)} ms（${count} 对${excluded}）` + suffix;
+}
+
 export function conclusionText(report,comparison){
  const analysis=report.analysis;
  if(!analysis)return '旧报告未附结论分析，可查看原始指标与证据。';
  const parts=[labels[analysis.conclusion]||analysis.conclusion,`${analysis.sampleCount} 个执行样本 · ${analysis.failedCases} 个未通过/未完成`];
  if(analysis.pendingCount)parts.push(`${analysis.pendingCount} 个待复核，未计入通过率`);
  if(!comparison)parts.push('没有兼容基线结论，不能判断相对改善');
- else if(comparison.comparison?.paired){const p=comparison.comparison.paired;parts.push(`配对 ${p.pairedCount} · 改善 ${p.improved} · 退步 ${p.regressed}${p.sufficient?'':' · 样本较少'}`);}
+ else if(comparison.comparison?.paired)parts.push(pairedText(comparison.comparison.paired));
  return parts.join('；');
 }
 const sources = {model:'模型', prompt:'提示词', tool:'工具调用', data:'数据源', timeout:'超时', other:'执行状态', unknown:'待排查'};
@@ -48,9 +65,9 @@ export function renderConclusion(host,report,comparison){
  for(const [key,count] of Object.entries(report.analysis?.failureGroups||{}))host.append(node('span',`${groups[key]||key} ${count}`,'conclusion-tag'));
  renderAttribution(host,report.analysis);
  const pairs=comparison?.comparison?.paired;
- if(pairs)host.append(node('p',`未配对：基线 ${pairs.baselineUnmatched} / 当前 ${pairs.candidateUnmatched}。耗时均值差 ${pairs.latencyMeanDeltaMs==null?'未采集':pairs.latencyMeanDeltaMs.toFixed(0)+' ms'}${pairs.latencyInterval?`，95% 描述区间 ${pairs.latencyInterval.low.toFixed(0)}～${pairs.latencyInterval.high.toFixed(0)} ms`:'，配对耗时不足 5 个，不展示区间'}。`,'diagnostic-note'));
+ if(pairs)host.append(node('p',`未配对：基线 ${pairs.baselineUnmatched} / 当前 ${pairs.candidateUnmatched}。${latencyText(pairs)}。`,'diagnostic-note'));
  for(const metric of comparison?.comparison?.metricDeltas||[]){if(metric.name==='estimated_model_cost')host.append(node('p',metric.comparable&&metric.delta!=null?`同口径主执行费用：${metric.before.toFixed(6)} → ${metric.after.toFixed(6)}，变化 ${metric.delta>=0?'+':''}${metric.delta.toFixed(6)}（币种见费用指标）。`:`费用变化：${metric.reason||'缺少可比较费用，不能计算节省率'}`,'diagnostic-note'));}
- const regressions=comparison?.comparison?.scenarioDiffs?.filter(x=>x.assertionRegression)||[];
+ const regressions=comparison?.comparison?.scenarioDiffs?.filter(x=>x.assertionRegression && x.qualityComparable !== false)||[];
  for(const item of regressions){const button=node('button',`查看退步：${item.scenarioId} · 第 ${item.repetition} 次`,'wb-secondary');button.onclick=()=>{const target=document.querySelector(`[data-case-key="${CSS.escape(item.scenarioId+':'+item.repetition)}"]`);if(target){target.open=true;target.scrollIntoView({behavior:'smooth',block:'center'});}};host.append(button);}
  const weak=report.analysis?.scenarios?.filter(s=>!s.sufficient)||[];
  if(weak.length)host.append(node('p',`${weak.length} 个场景少于 5 次执行；不能据此宣称稳定。重复运行也不等于独立业务样本。`,'diagnostic-note'));

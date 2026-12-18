@@ -12,3 +12,8 @@ test('missing coverage or new prices cannot share a cost scale',()=>{
   assert.equal(trendValue(missing,'cost'),null);
   assert.equal(trendValue({sampleCount:0,passedCount:0},'pass'),null);
 });
+
+test('通过率只统计已有判定的样本', () => {
+  assert.equal(trendValue({sampleCount:1,ratedCount:0,passedCount:0},'pass'),null);
+  assert.equal(trendValue({sampleCount:2,ratedCount:1,passedCount:1},'pass'),1);
+});

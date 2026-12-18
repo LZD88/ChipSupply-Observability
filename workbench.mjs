@@ -1,5 +1,5 @@
 import { caseStatus, metricPresentation, statusPresentation } from './quality.mjs';
-import { scenarioProgress } from './conclusions.mjs';
+import { pairedText, latencyText, scenarioProgress } from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
 
 const $ = id => document.getElementById(id);
@@ -218,11 +218,14 @@ function renderComparison(a, b, comparison) {
   if (!comparison) host.append(node('p', '实验尚未全部完成。已有数据仅供查看，完成后才能判断是否回归。'));
   else {
     const paired=comparison.paired;
-    if(paired)host.append(node('p',`配对 ${paired.pairedCount} 个 · 改善 ${paired.improved} · 退步 ${paired.regressed} · 缺配对 ${paired.baselineUnmatched+paired.candidateUnmatched}。${paired.latencyInterval?`耗时均值差 ${paired.latencyMeanDeltaMs.toFixed(0)} ms，95% 描述区间 ${paired.latencyInterval.low.toFixed(0)}～${paired.latencyInterval.high.toFixed(0)} ms`:'耗时样本不足 5 对，不展示区间'}。`,'diagnostic-note'));
+    if(paired)host.append(node('p',`${pairedText(paired)} · 缺配对 ${paired.baselineUnmatched+paired.candidateUnmatched}。${latencyText(paired)}。`,'diagnostic-note'));
     for(const delta of comparison.metricDeltas||[])if(delta.reason)host.append(node('p',`${delta.name}：${delta.reason}`,'diagnostic-note'));
     for(const scenario of comparison.scenarioSummaries||[]){const label=arm=>{const s=scenario[arm];const ci=s.interval;return `${scenarioProgress(s)}${ci?`（95% 区间 ${(ci.low*100).toFixed(0)}%～${(ci.high*100).toFixed(0)}%）`:''}`;};host.append(node('p',`${names[scenario.scenarioId]||scenario.scenarioId}：A ${label('before')} → B ${label('after')}`,'diagnostic-note'));}
-    const regressions = (comparison.scenarioDiffs || []).filter(s => s.assertionRegression);
-    host.append(node('p', regressions.length ? `有 ${regressions.length} 个样本由通过变为未通过，请展开报告检查。` : '本次未发现从通过变为失败的样本。', regressions.length ? 'wb-error' : 'wb-success'));
+    const regressions = (comparison.scenarioDiffs || []).filter(s => s.assertionRegression && s.qualityComparable !== false);
+    const incomplete = comparison.scenarioDiffs?.some(s => s.qualityComparable === false);
+    if (regressions.length) host.append(node('p', `有 ${regressions.length} 个样本由通过变为未通过，请展开报告检查。`, 'wb-error'));
+    else if (incomplete) host.append(node('p', '部分样本缺少可比较的质量结论，请核对执行状态或复核记录。', 'diagnostic-note'));
+    else host.append(node('p', '本次未发现从通过变为失败的样本。', 'wb-success'));
     for (const item of regressions) host.append(node('p', `${names[item.scenarioId] || item.scenarioId} · 第 ${item.repetition} 次`));
   }
   host.append(node('p', '成本未配置单价时显示未采集；小样本结果仅供本次比较，不作为发布通过依据。', 'wb-muted'));

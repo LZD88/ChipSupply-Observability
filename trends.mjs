@@ -16,7 +16,8 @@ function node(tag, text, className) {
 }
 
 export function trendValue(point, metric) {
-  if(metric==='pass')return point.sampleCount>0?point.passedCount/point.sampleCount:null;
+  const rated = point.ratedCount ?? point.sampleCount;
+  if(metric==='pass')return rated>0?point.passedCount/rated:null;
   if(metric==='latency')return point.p95Ms;
   return point.cost?.value??null;
 }
@@ -58,7 +59,7 @@ function metricChart(points, metric, openRun) {
     const value=trendValue(point,metric);
     const button=node('button','','trend-point');
     button.type='button';
-    button.title=`${timestamp.format(date)} · ${point.passedCount}/${point.sampleCount} 通过 · ${point.variant.promptVersion||point.variant.codeRevision?.slice(0,8)||'查看报告'}`;
+    button.title=`${timestamp.format(date)} · ${point.passedCount}/${point.ratedCount ?? point.sampleCount} 通过${point.pendingCount ? ` · ${point.pendingCount} 待复核` : ''} · ${point.variant.promptVersion||point.variant.codeRevision?.slice(0,8)||'查看报告'}`;
     button.setAttribute('aria-label',button.title+' · '+formatMetric(point,metric)+' · 打开报告');
     button.onclick=()=>openRun(point.runId);
     const track=node('span','','trend-track');

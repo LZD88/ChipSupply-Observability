@@ -78,7 +78,7 @@ export function regressionItems(comparisonPayload) {
   const comparison = comparisonPayload?.comparison || {};
   const caseLabel = (item) => `${item.scenarioId}${item.repetition == null ? '' : ` · 第 ${item.repetition} 次`}`;
   const scenario = (comparison.scenarioDiffs || []).filter(
-    (item) => item.assertionRegression || item.recommendation?.changed,
+    (item) => item.qualityComparable !== false && (item.assertionRegression || item.recommendation?.changed),
   ).map((item) => ({
     kind: item.assertionRegression ? 'assertion' : 'recommendation',
     label: item.assertionRegression
@@ -89,6 +89,7 @@ export function regressionItems(comparisonPayload) {
     kind: item.priority === 'SAFETY' ? 'safety' : 'gate',
     label: item.metric
       ? `${item.metric}：${item.actual} < ${item.threshold}`
+      : item.reason === 'incomplete_comparison' ? `${caseLabel(item)}：未完成有效对比，门禁已阻断`
       : `${caseLabel(item)}：断言回归`,
   }));
   const summaryLabel = (summary) => {
