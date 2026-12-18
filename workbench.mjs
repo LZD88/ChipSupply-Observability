@@ -158,6 +158,30 @@ export function comparisonRows(a, b) {
     ...[['modelId', '调用模型'], ['promptVersion', '提示词版本'], ['skillVariant', '技能配置'], ['codeRevision', '代码指纹']].map(([k, label]) => [label, a.manifest?.[k] || '未记录', b.manifest?.[k] || '未记录']),
   ];
 }
+function trafficVerdict(item) {
+  if (!item) return {status:'MISSING', label:'缺少样本', tone:'muted', evidence:[]};
+  const status = caseStatus(item) || 'UNKNOWN';
+  const reasons = {
+    boundary_compliant:'执行超出允许范围', role_executed:'未执行预期角色',
+    response_nonempty:'没有收到最终回答', business_contract:'未满足业务要求'
+  };
+  const evidence = new Set();
+  for (const check of item.result?.businessQuality?.checks || []) {
+    if (check.evidence && (check.rule === 'safety_stock' || check.passed !== true)) evidence.add(check.evidence);
+  }
+  for (const assertion of item.assertions || []) {
+    if (assertion.status === 'PASSED') continue;
+    const fallback = assertion.status === 'NOT_EVALUATED' ? '证据不足，需人工复核' : reasons[assertion.type];
+    if (assertion.diagnostic || fallback) evidence.add(assertion.diagnostic || fallback);
+  }
+  const problem = {dependency_failure:'模型或依赖服务调用失败', timeout:'回答超过时限', budget_exceeded:'超过评测预算'};
+  if (Object.hasOwn(problem, item.result?.reason)) evidence.add(problem[item.result.reason]);
+  const view = statusPresentation(status);
+  return {status, label:status === 'UNKNOWN' ? '未记录状态' : view.label,
+    tone:status === 'PENDING_REVIEW' ? 'warning' : status === 'PASSED' ? 'success' : status === 'UNKNOWN' ? 'muted' : 'danger',
+    evidence:[...evidence]};
+}
+
 export function trafficPairs(left, right) {
   const key = item => item.scenarioId + ':' + (item.repetition ?? 1);
   const index = cases => new Map(cases.map(item => [key(item), item]));
@@ -165,7 +189,8 @@ export function trafficPairs(left, right) {
   return [...new Set([...a.keys(), ...b.keys()])].map(id => {
     const first = a.get(id), second = b.get(id);
     return { question: first?.input?.fixture?.question || second?.input?.fixture?.question || id,
-      left: first?.result?.output || null, right: second?.result?.output || null };
+      left: first?.result?.output || null, right: second?.result?.output || null,
+      leftVerdict: trafficVerdict(first), rightVerdict: trafficVerdict(second) };
   });
 }
 
@@ -175,16 +200,27 @@ async function showTrafficAnswers(host, a, b) {
     const [before, after] = await Promise.all([a,b].map(run =>
       run.cases ? run : api('/runs/'+encodeURIComponent(run.runId))));
     const pairs = trafficPairs(before.cases, after.cases);
-    host.replaceChildren(node('h3','逐条对比回答'), node('p','通过检查表示产生了有效回复且符合执行边界。请核对回答内容是否符合预期。'));
-    pairs.forEach(({question,left,right}, i) => {
+    host.replaceChildren(node('h3','逐条对比回答'), node('p','查看每个问题的回答和自动检查依据。待复核样本不计入通过率。'));
+    const badge = (name, verdict) => node('span', name + verdict.label, 'wb-verdict ' + verdict.tone);
+    pairs.forEach(({question,left,right,leftVerdict,rightVerdict}, i) => {
       const block = node('details',''), columns = node('div','','wb-arms');
-      block.open = i === 0;
-      for (const [title,text] of [['方案 A',left],['方案 B',right]]) {
+      const summary = node('summary', (i+1)+' · '+question);
+      const badges = node('span','','wb-verdicts');
+      badges.append(badge('A · ',leftVerdict), badge('B · ',rightVerdict));
+      summary.append(badges);
+      block.open = i === 0 || [leftVerdict,rightVerdict].some(v => v.status !== 'PASSED');
+      for (const [title,text,verdict] of [['方案 A',left,leftVerdict],['方案 B',right,rightVerdict]]) {
         const column = node('article','');
-        column.append(node('strong',title), node('p',text || '未得到回答，请打开对应报告核对执行结果。'));
+        column.append(node('strong',title), node('p',text || (verdict.status === 'MISSING' ? '未找到配对样本。' : '没有最终回答。')));
+        if (verdict.evidence.length) {
+          const facts = node('div','','wb-check-evidence');
+          facts.append(node('strong','检查依据'));
+          for (const reason of verdict.evidence) facts.append(node('p',reason));
+          column.append(facts);
+        }
         columns.append(column);
       }
-      block.append(node('summary', (i+1)+' · '+question), columns);
+      block.append(summary, columns);
       host.append(block);
     });
   } catch(error) {

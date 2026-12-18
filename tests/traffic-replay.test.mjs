@@ -15,7 +15,25 @@ test('禁止提交空选择、重复、超量和相同版本', () => {
 
 test('两版回答按场景和轮次配对，缺少一侧时保留另一侧的回答', () => {
   const reply = (id, text) => ({scenarioId:id, repetition:1, input:{fixture:{question:id}}, result:{output:text}});
-  assert.deepEqual(trafficPairs([reply('1','a'), reply('2','b')], [reply('2','c'),reply('3','d')]), [
+  const pairs = trafficPairs([reply('1','a'), reply('2','b')], [reply('2','c'),reply('3','d')]);
+  assert.equal(pairs[0].rightVerdict.status,'MISSING');
+  assert.deepEqual(pairs.map(({question,left,right}) => ({question,left,right})), [
     {question:'1',left:'a',right:null}, {question:'2',left:'b',right:'c'}, {question:'3',left:null,right:'d'}
   ]);
+});
+
+test('同一问题按轮次展示各自的待复核、失败依据和异常', () => {
+  const reply = (repetition, status, result, assertions=[]) => ({scenarioId:'stock', repetition, status, result, assertions});
+  const reason = '10000 × 2 = 20000';
+  const failed = reply(1,'FAILED',{output:'示例',businessQuality:{checks:[{passed:false,evidence:reason}]}},
+    [{type:'business_contract',status:'FAILED',diagnostic:reason}]);
+  const pending = reply(1,'PASSED',{businessQuality:{pending:1}},[{status:'NOT_EVALUATED',type:'business_contract',diagnostic:'需补充交期'}]);
+  const [first,second] = trafficPairs([pending,reply(2,'PASSED',{output:'ok'})],[
+    reply(2,'TIMED_OUT',{reason:'timeout'}),failed]);
+  assert.equal(first.leftVerdict.status,'PENDING_REVIEW');
+  assert.deepEqual(first.leftVerdict.evidence,['需补充交期']);
+  assert.equal(first.rightVerdict.status,'FAILED');
+  assert.deepEqual(first.rightVerdict.evidence,[reason]);
+  assert.equal(second.rightVerdict.status,'TIMED_OUT');
+  assert.equal(second.rightVerdict.evidence.length,1);
 });

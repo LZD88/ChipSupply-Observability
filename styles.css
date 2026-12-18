@@ -230,6 +230,17 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
 .wb-pair-answers article { min-width: 0; background: #f5f8fa; padding: 14px; border-radius: 8px; }
 .wb-pair-answers article:last-child { background: #f0f8f5; }
 .wb-pair-answers article p { white-space: pre-wrap; margin: 8px 0 0; }
+.wb-pair-answers .wb-verdicts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 4px 10px; }
+.wb-pair-answers .wb-verdict { display: inline-block; padding: 2px 9px; border-radius: 6px; font-size: 13px; color: #34485c; background: #ebf0f5; }
+.wb-pair-answers .wb-verdict.success { color: #146447; background: #d9f3e7; }
+.wb-pair-answers .wb-verdict.warning { color: #774709; background: #fff0c7; }
+.wb-pair-answers .wb-verdict.danger { color: #942a2a; background: #ffe4e4; }
+.wb-pair-answers .wb-check-evidence { margin-top: 14px; padding-top: 12px; border-top: 1px solid #c8d7df; }
+.wb-pair-answers .wb-check-evidence p { margin-top: 4px; font-size: 14px; color: #34485c; }
+@media (max-width: 720px) {
+  .wb-pair-answers .wb-arms { grid-template-columns: 1fr; }
+  .wb-pair-answers .wb-verdicts { display: flex; margin-left: 0; }
+}
 .wb-comparison .quality-table td { word-break: break-word; }
 .wb-changed { background: #f3f7ff; }
 .wb-tag { display: inline-flex; border-radius: 6px; padding: 5px 10px; background: #eef4fc; color: #476c9b; font-size: 12px; white-space: nowrap; }
