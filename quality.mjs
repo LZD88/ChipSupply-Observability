@@ -54,16 +54,23 @@ export function assistantLoginUrl(pageUrl) {
   return url.href;
 }
 
+export function caseStatus(item) {
+  const pending = item.result?.businessQuality?.pending ||
+    item.assertions?.some(a => a.type === 'business_contract' && a.status === 'NOT_EVALUATED');
+  return item.status === 'PASSED' && pending ? 'PENDING_REVIEW' : item.status;
+}
+
 export function statusPresentation(status) {
   const normalized = String(status || 'UNKNOWN').toUpperCase();
   const labels = {
+    PENDING_REVIEW: '待复核', DEPENDENCY_ERROR: '依赖异常', SETUP_ERROR: '准备失败',
     COMPLETED: '已完成', PASSED: '通过', FAILED: '失败', CANCELLED: '已取消', PARTIAL: '部分完成',
     TIMED_OUT: '超时', RUNNING: '运行中', QUEUED: '排队中',
   };
   const tone = ['COMPLETED', 'PASSED'].includes(normalized) ? 'success'
     : ['FAILED', 'TIMED_OUT'].includes(normalized) ? 'danger'
       : normalized === 'CANCELLED' ? 'muted'
-        : normalized === 'PARTIAL' ? 'warning' : 'active';
+        : ['PARTIAL', 'PENDING_REVIEW'].includes(normalized) ? 'warning' : 'active';
   return { label: labels[normalized] || normalized, tone, incomplete: !['COMPLETED', 'PASSED'].includes(normalized) };
 }
 
@@ -86,7 +93,10 @@ export function regressionItems(comparisonPayload) {
   }));
   const summaryLabel = (summary) => {
     if (!summary?.sampleCount) return '无样本';
-    const rate = `${(summary.passRate * 100).toFixed(1)}%（${summary.passedCount}/${summary.sampleCount}）`;
+    const rated = summary.ratedCount ?? summary.sampleCount;
+    const rate = (rated && summary.passRate != null
+      ? `${(summary.passRate * 100).toFixed(1)}%（${summary.passedCount}/${rated}）` : '暂无判定')
+      + (summary.pendingCount ? ` · ${summary.pendingCount} 待复核` : '');
     const variation = summary.hasVariation == null ? '样本不足以判断波动'
       : summary.hasVariation ? '重复结果有差异' : '已观察结果一致';
     return `${rate} · ${variation}`;
@@ -210,20 +220,21 @@ function traceUrl(traceId) {
 
 function renderScenarios(cases,report={}) {
   const host = element('quality-scenarios'); clear(host);
-  [...(cases || [])].sort((a,b)=>Number(a.status==='PASSED')-Number(b.status==='PASSED')).forEach((item) => {
+  [...(cases || [])].sort((a,b)=>Number(caseStatus(a)==='PASSED')-Number(caseStatus(b)==='PASSED')).forEach((item) => {
+    const verdict = statusPresentation(caseStatus(item));
     const details = document.createElement('details'); details.className = 'quality-scenario';
     details.dataset.caseKey=`${item.scenarioId}:${item.repetition||1}`;
     const summary = document.createElement('summary');
     summary.append(
       textNode('span', item.scenarioId || '未命名场景'),
       textNode('span', `#${item.repetition || 1}`),
-      textNode('b', statusPresentation(item.status).label, `scenario-status ${statusPresentation(item.status).tone}`),
+      textNode('b', verdict.label, `scenario-status ${verdict.tone}`),
     );
     details.append(summary);
     const assertions = textNode('p', `断言：${(item.assertions || []).filter((a) => a.status === 'PASSED').length}/${(item.assertions || []).length} 通过`);
     details.append(assertions);
     const quality=item.result?.businessQuality;
-    if(quality){details.append(textNode('h4','业务回答检查（辅助）'));details.append(textNode('p',quality.status==='NOT_APPLICABLE'?'本场景没有可直接检查的业务依据':`${quality.passed}/${quality.total} 项满足`));for(const check of quality.checks||[])details.append(textNode('p',`${check.passed?'✓':'待核对'} ${check.name}：${check.evidence}`));}
+    if(quality){details.append(textNode('h4','业务回答检查（辅助）'));details.append(textNode('p',quality.status==='NOT_APPLICABLE'?'本场景没有可直接检查的业务依据':`${quality.passed}/${quality.total} 项满足`));for(const check of quality.checks||[])details.append(textNode('p',`${check.passed == null ? '待复核' : check.passed ? '✓' : '未满足'} ${check.name}：${check.evidence}`));}
     const judge=item.result?.advisoryReview;
     if(judge){details.append(textNode('h4','模型辅助评分'));details.append(textNode('p',judge.status==='AVAILABLE'?`事实依据 ${judge.rubric.groundedness}/5 · 条件完整 ${judge.rubric.completeness}/5 · 表达 ${judge.rubric.clarity}/5：${judge.rubric.note}`:`评分不可用：${judge.errorType||'未采集'}；原评测结果不受影响`));}
     const review=report.reviews?.[`${item.scenarioId}:${item.repetition||1}`]||{revision:0};

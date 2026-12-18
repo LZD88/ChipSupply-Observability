@@ -1,10 +1,11 @@
-const labels={INCOMPLETE:'评测尚未完整结束',NEEDS_ATTENTION:'有问题需要处理',PASSED_OBSERVED:'本次样本通过',NO_SAMPLES:'尚无有效样本'};
+const labels={PENDING_REVIEW:'有样本待复核',INCOMPLETE:'评测尚未完整结束',NEEDS_ATTENTION:'有问题需要处理',PASSED_OBSERVED:'本次样本通过',NO_SAMPLES:'尚无有效样本'};
 const groups={environment:'环境/依赖',quality:'回答或业务结果',safety:'安全与审批',timeout:'超时',budget:'超预算',cancelled:'取消'};
 const node=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n;};
 export function conclusionText(report,comparison){
  const analysis=report.analysis;
  if(!analysis)return '旧报告未附结论分析，可查看原始指标与证据。';
  const parts=[labels[analysis.conclusion]||analysis.conclusion,`${analysis.sampleCount} 个执行样本 · ${analysis.failedCases} 个未通过/未完成`];
+ if(analysis.pendingCount)parts.push(`${analysis.pendingCount} 个待复核，未计入通过率`);
  if(!comparison)parts.push('没有兼容基线结论，不能判断相对改善');
  else if(comparison.comparison?.paired){const p=comparison.comparison.paired;parts.push(`配对 ${p.pairedCount} · 改善 ${p.improved} · 退步 ${p.regressed}${p.sufficient?'':' · 样本较少'}`);}
  return parts.join('；');
@@ -36,6 +37,12 @@ function renderAttribution(host, analysis) {
   }
   host.append(section);
 }
+export function scenarioProgress(s) {
+ const rated = s.ratedCount ?? s.sampleCount;
+ const verdict = rated ? `${s.passedCount}/${rated} 通过` : '暂无判定';
+ return s.pendingCount ? `${verdict} · ${s.pendingCount} 待复核` : verdict;
+}
+
 export function renderConclusion(host,report,comparison){
  if(!host)return;host.replaceChildren(node('h3',conclusionText(report,comparison)));
  for(const [key,count] of Object.entries(report.analysis?.failureGroups||{}))host.append(node('span',`${groups[key]||key} ${count}`,'conclusion-tag'));
@@ -48,7 +55,7 @@ export function renderConclusion(host,report,comparison){
  const weak=report.analysis?.scenarios?.filter(s=>!s.sufficient)||[];
  if(weak.length)host.append(node('p',`${weak.length} 个场景少于 5 次执行；不能据此宣称稳定。重复运行也不等于独立业务样本。`,'diagnostic-note'));
  const stability=document.createElement('details');stability.className='scenario-stability';stability.append(node('summary','各场景的样本与波动'));
- for(const scenario of report.analysis?.scenarios||[]){const ci=scenario.interval;stability.append(node('p',`${scenario.scenarioId}：${scenario.passedCount}/${scenario.sampleCount} 通过${ci?`，成功率 95% Wilson 区间 ${(ci.low*100).toFixed(1)}%～${(ci.high*100).toFixed(1)}%`:''}；${scenario.hasVariation==null?'单次样本无法判断波动':scenario.hasVariation?'重复结果有差异':'已观察结果一致'}。`,'diagnostic-note'));}
+ for(const scenario of report.analysis?.scenarios||[]){const ci=scenario.interval;stability.append(node('p',`${scenario.scenarioId}：${scenarioProgress(scenario)}${ci?`，成功率 95% Wilson 区间 ${(ci.low*100).toFixed(1)}%～${(ci.high*100).toFixed(1)}%`:''}；${scenario.hasVariation==null?'单次样本无法判断波动':scenario.hasVariation?'重复结果有差异':'已观察结果一致'}。`,'diagnostic-note'));}
  if(report.analysis?.scenarios?.length)host.append(stability);
  host.append(node('p','规则检查、真实模型实验、人工意见分别呈现；此结论不替代提示词发布门禁。','diagnostic-note'));
 }

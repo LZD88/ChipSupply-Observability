@@ -27,3 +27,19 @@ test('归因保留执行轮次、未知原因和推断标记', () => {
   assert.match(row.label,/线索/);
   assert.match(row.detail,/test/);
 });
+
+import {caseStatus,regressionItems} from '../quality.mjs';
+import {comparisonRows} from '../workbench.mjs';
+
+test('待核对样本不标作通过或零分，已有的失败保持失败', () => {
+  const pending={status:'PASSED',assertions:[{type:'business_contract',status:'NOT_EVALUATED'}]};
+  assert.equal(caseStatus(pending),'PENDING_REVIEW');
+  assert.equal(caseStatus({...pending,status:'FAILED'}),'FAILED');
+  const report={cases:[pending],analysis:{conclusion:'PENDING_REVIEW',sampleCount:1,pendingCount:1,failedCases:0}};
+  assert.match(conclusionText(report),/待复核/);
+  const row=comparisonRows(report,{quality:null,pendingCount:1})[0];
+  for(const value of row.slice(1)) assert.match(value,/待复核/);
+  const side={sampleCount:1,ratedCount:0,pendingCount:1,passRate:null,passedCount:0};
+  const [summary]=regressionItems({comparison:{scenarioSummaries:[{scenarioId:'a',before:side,after:side}]}});
+  assert.doesNotMatch(summary.label,/%/);
+});

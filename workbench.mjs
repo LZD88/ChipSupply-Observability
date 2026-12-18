@@ -1,4 +1,5 @@
-import { metricPresentation, statusPresentation } from './quality.mjs';
+import { caseStatus, metricPresentation, statusPresentation } from './quality.mjs';
+import { scenarioProgress } from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
 
 const $ = id => document.getElementById(id);
@@ -139,9 +140,15 @@ function selectTab(tab) {
 }
 export function comparisonRows(a, b) {
   const find = (r, name) => (r.metrics || []).find(m => m.name === name);
-  const quality = r => { const cases = r.cases || []; return r.quality ?? (cases.length ? cases.filter(c => c.status === 'PASSED').length / cases.length : null); };
+  const pass = r => {
+    const cases = r.cases || [];
+    const rated = cases.filter(c => caseStatus(c) !== 'PENDING_REVIEW');
+    const pending = r.pendingCount ?? (cases.length - rated.length);
+    const rate = cases.length ? (rated.length ? rated.filter(c => caseStatus(c) === 'PASSED').length / rated.length : null) : r.quality;
+    const label = rate == null ? '尚无结果' : `${(rate * 100).toFixed(1)}%`;
+    return pending ? `${label} · ${pending} 待复核` : label;
+  };
   const value = (r, name) => find(r, name)?.value;
-  const pass = r => quality(r) == null ? '尚无结果' : `${(quality(r) * 100).toFixed(1)}%`;
   const metric = (r, name) => find(r, name) ? metricPresentation(find(r, name)).value : '未记录';
   return [
     ['场景通过率', pass(a), pass(b)],
@@ -213,7 +220,7 @@ function renderComparison(a, b, comparison) {
     const paired=comparison.paired;
     if(paired)host.append(node('p',`配对 ${paired.pairedCount} 个 · 改善 ${paired.improved} · 退步 ${paired.regressed} · 缺配对 ${paired.baselineUnmatched+paired.candidateUnmatched}。${paired.latencyInterval?`耗时均值差 ${paired.latencyMeanDeltaMs.toFixed(0)} ms，95% 描述区间 ${paired.latencyInterval.low.toFixed(0)}～${paired.latencyInterval.high.toFixed(0)} ms`:'耗时样本不足 5 对，不展示区间'}。`,'diagnostic-note'));
     for(const delta of comparison.metricDeltas||[])if(delta.reason)host.append(node('p',`${delta.name}：${delta.reason}`,'diagnostic-note'));
-    for(const scenario of comparison.scenarioSummaries||[]){const label=arm=>{const s=scenario[arm];const ci=s.interval;return `${s.passedCount}/${s.sampleCount} 通过${ci?`（95% 区间 ${(ci.low*100).toFixed(0)}%～${(ci.high*100).toFixed(0)}%）`:''}`;};host.append(node('p',`${names[scenario.scenarioId]||scenario.scenarioId}：A ${label('before')} → B ${label('after')}`,'diagnostic-note'));}
+    for(const scenario of comparison.scenarioSummaries||[]){const label=arm=>{const s=scenario[arm];const ci=s.interval;return `${scenarioProgress(s)}${ci?`（95% 区间 ${(ci.low*100).toFixed(0)}%～${(ci.high*100).toFixed(0)}%）`:''}`;};host.append(node('p',`${names[scenario.scenarioId]||scenario.scenarioId}：A ${label('before')} → B ${label('after')}`,'diagnostic-note'));}
     const regressions = (comparison.scenarioDiffs || []).filter(s => s.assertionRegression);
     host.append(node('p', regressions.length ? `有 ${regressions.length} 个样本由通过变为未通过，请展开报告检查。` : '本次未发现从通过变为失败的样本。', regressions.length ? 'wb-error' : 'wb-success'));
     for (const item of regressions) host.append(node('p', `${names[item.scenarioId] || item.scenarioId} · 第 ${item.repetition} 次`));
