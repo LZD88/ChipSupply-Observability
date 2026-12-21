@@ -59,12 +59,32 @@ def public_asset(path, root=ROOT):
         return None
     return target
 
-def assistant_url():
-    value = os.getenv('ASSISTANT_URL', 'http://localhost:' + os.getenv('FRONTEND_PORT', '3000'))
-    parsed = urlsplit(value)
-    if parsed.scheme not in {'http','https'} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in {'','/'}:
-        raise ValueError('ASSISTANT_URL must be an HTTP(S) origin without credentials')
-    return value.rstrip('/')
+def public_links():
+    """Only explicit, browser-facing origins. Unset services use the dashboard host."""
+    result = {}
+    for name in ("assistant", "erp", "grafana", "prometheus", "rabbitmq", "higress", "nacos", "langfuse"):
+        value = os.getenv(name.upper() + "_PUBLIC_URL")
+        if name == "langfuse" and not value:
+            value = os.getenv("LANGFUSE_BASE_URL")
+        if name == "assistant" and not value:
+            value = os.getenv("ASSISTANT_URL")
+            if not value and os.getenv("FRONTEND_PORT"):
+                port = os.environ["FRONTEND_PORT"]
+                if port.isascii() and port.isdigit() and len(port) <= 5 and 0 < int(port) <= 65535:
+                    result["assistantPort"] = int(port)
+        if not value or not re.fullmatch(r"https?://[^\s\\/?#@]+/?", value, re.I):
+            continue
+        try:
+            parsed = urlsplit(value)
+            if (name == "langfuse" and not os.getenv("LANGFUSE_PUBLIC_URL")
+                    and parsed.hostname in {"localhost", "127.0.0.1", "::1"}):
+                continue
+            if parsed.hostname and parsed.port != 0:
+                result[name + "Url"] = value.rstrip("/")
+        except ValueError:
+            continue
+    return result
+
 
 class DashboardServer(ThreadingHTTPServer):
     # A page starts several independent metric/report requests together.
@@ -135,7 +155,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         "application/json; charset=utf-8", head_only=head_only, no_store=True)
             return
         if path == '/telemetry/links':
-            self._reply(200,json.dumps({'assistantUrl':assistant_url()}).encode(),'application/json',head_only=head_only,no_store=True)
+            self._reply(200,json.dumps(public_links()).encode(),'application/json',head_only=head_only,no_store=True)
             return
         if path == '/telemetry/alerts':
             sampler=getattr(self.server,'alert_sampler',None)

@@ -201,3 +201,17 @@ RabbitMQ 未启动时会显示不可用，其余服务的指标仍能正常显�
 评测运行列表、报告和校准分别有可取消读取域；过期成功、失败、清理和轮询均无法更新当前选择。列表晚到保留用户选择及深链接；页面离开或隐藏时停止读取，返回后读取当前报告。校准忙碌时只保留最后选择，A→B→C 最终读取 C，最多一个传输在执行。反馈/套件读取与写入忙碌状态分开，手动刷新保留未保存草稿；写入只提交一次、携带原 revision，不因读取取消而重试，结果提示属于原表单，成功后刷新最新目标。传输失败的读取仍仅按原策略补读一次。
 
 `node --test tests/quality-read-races.test.mjs tests/monitoring-window.test.mjs` 验证实际报告/校准 API 编排。`tests/browser/read-races.js` 可在独立 QA 页执行，全部写请求均由该页拦截并返回合成结果，覆盖晚到 A 错误、旧列表、A→B→C 校准、草稿保留、提交时离开与返回；脚本不会创建评测或调用模型。桌面及 390px 各执行一次，并记录返回检查数。
+
+
+### 虚拟机上的跳转地址
+
+从虚拟机地址打开观测中心时，跳转链接默认沿用当前页面的协议和主机名，按服务选择端口。
+如果浏览器访问服务需要独立域名或端口，原生服务启动前可以设置
+`GRAFANA_PUBLIC_URL`、`PROMETHEUS_PUBLIC_URL`、`RABBITMQ_PUBLIC_URL`、
+`ASSISTANT_PUBLIC_URL`、`ERP_PUBLIC_URL`、`HIGRESS_PUBLIC_URL`、`NACOS_PUBLIC_URL` 和 `LANGFUSE_PUBLIC_URL`。
+助手也支持已有的 `ASSISTANT_URL` 和 `FRONTEND_PORT`。
+
+Nginx 部署可把只含公开地址的 JSON 文件只读挂载到 `/usr/share/nginx/html/dashboard-links.json`。
+例如 `{"grafanaUrl":"https://grafana.example.org","prometheusUrl":"http://vm.example.org:9090"}`。
+其他键为 `rabbitmqUrl`、`assistantUrl`、`erpUrl`、`higressUrl`、`nacosUrl` 和 `langfuseUrl`。
+浏览器通过 `/telemetry/links` 读取配置。只填写 HTTP 或 HTTPS 源地址，不含账号、密码、路径或查询参数。

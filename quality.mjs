@@ -1,3 +1,4 @@
+import {serviceUrl,setServiceLink,traceUrl} from './links.mjs';
 import {renderConclusion} from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
 import {dashboardLocation} from './navigation.mjs';
@@ -49,9 +50,7 @@ export function accessPresentation(status) {
 }
 
 export function assistantLoginUrl(pageUrl) {
-  const url = new URL(pageUrl);
-  url.port = '3000'; url.pathname = '/'; url.search = ''; url.hash = '';
-  return url.href;
+  return serviceUrl('assistant','/',undefined,pageUrl);
 }
 
 export function caseStatus(item) {
@@ -211,14 +210,6 @@ function renderMetrics(metrics) {
   }
 }
 
-function traceUrl(traceId) {
-  const left = encodeURIComponent(JSON.stringify({
-    datasource: 'tempo', queries: [{ refId: 'A', query: traceId, queryType: 'traceql' }],
-    range: { from: 'now-1h', to: 'now' },
-  }));
-  return `http://localhost:3001/explore?left=${left}`;
-}
-
 function renderScenarios(cases,report={}) {
   const host = element('quality-scenarios'); clear(host);
   [...(cases || [])].sort((a,b)=>Number(caseStatus(a)==='PASSED')-Number(caseStatus(b)==='PASSED')).forEach((item) => {
@@ -258,25 +249,26 @@ function renderScenarios(cases,report={}) {
     const traceId = item.result?.traceId || item.result?.trace_id;
     const langfuseTraceId = item.result?.langfuseTraceId;
     if (langfuseTraceId && /^[a-f0-9]{32}$/.test(langfuseTraceId)) {
-      const url = new URL(window.location.href);
-      url.port = '13000'; url.pathname = `/project/chipchain-agent/traces/${langfuseTraceId}`;
-      url.search = ''; url.hash = '';
-      const link = textNode('a', '查看模型调用详情'); link.href = url.href;
+      const link = textNode('a', '查看模型调用详情');
+      setServiceLink(link,'langfuse','/project/chipchain-agent/traces/'+langfuseTraceId);
       link.target = '_blank'; link.rel = 'noopener'; links.append(link);
     }
     if (decisionId) {
-      const link = textNode('a', `决策证据 ${decisionId}`); link.href = `http://localhost:3000/?decisionId=${encodeURIComponent(decisionId)}`;
+      const link = textNode('a', `决策证据 ${decisionId}`); setServiceLink(link,'assistant','/?decisionId='+encodeURIComponent(decisionId));
       link.target = '_blank'; link.rel = 'noopener'; links.append(link);
     }
     if (traceId) {
-      const link = textNode('a', `Trace ${traceId}`); link.href = traceUrl(traceId);
-      link.dataset.label = `Trace ${traceId}`; link.dataset.href = link.href;
-      link.target = '_blank'; link.rel = 'noopener'; link.dataset.telemetry = 'tempo'; links.append(link);
+      const link = textNode('a', `Trace ${traceId}`); link.dataset.label = 'Trace '+traceId;
+      link.target = '_blank'; link.rel = 'noopener'; link.dataset.telemetry = 'tempo';
+      const trace = new URL(traceUrl(traceId));
+      setServiceLink(link,'grafana',trace.pathname+trace.search);
+      links.append(link);
     }
     if (!links.children.length) links.append(textNode('span', '无可用的决策或 Trace 关联'));
     details.append(links); host.append(details);
   });
   if (!host.children.length) host.append(textNode('p', '该运行尚未产生场景结果', 'quality-empty-row'));
+  updateTelemetry();
 }
 
 function renderRegressions(payload) {
@@ -289,23 +281,17 @@ function renderRegressions(payload) {
   items.forEach((item) => host.append(textNode('li', item.label, `regression-${item.kind}`)));
 }
 
-function updateTelemetry(detail = {}) {
+export function updateTelemetry(detail = {}) {
   for (const name of ['prometheus', 'tempo']) {
     if (Object.prototype.hasOwnProperty.call(detail, name)) telemetryState[name] = detail[name];
   }
-  for (const name of ['prometheus', 'tempo']) {
-    const node = element(`quality-${name}-link`);
-    if (!node) continue;
-    const display = telemetryPresentation(telemetryState[name], node.dataset.label);
-    node.textContent = display.label; node.dataset.state = display.state;
-    node.setAttribute('aria-disabled', String(display.disabled));
-    if (display.disabled) node.removeAttribute('href'); else node.href = node.dataset.href;
-  }
-  document.querySelectorAll('[data-telemetry="tempo"]').forEach((node) => {
-    const display = telemetryPresentation(telemetryState.tempo, node.dataset.label);
-    node.textContent = display.label; node.dataset.state = display.state;
-    node.setAttribute('aria-disabled', String(display.disabled));
-    if (display.disabled) node.removeAttribute('href'); else node.href = node.dataset.href;
+  document.querySelectorAll('a[data-telemetry]').forEach((node) => {
+    const display = telemetryPresentation(telemetryState[node.dataset.telemetry], node.dataset.label);
+    node.textContent = display.label;
+    node.dataset.state = display.state;
+    const disabled = display.disabled || !node.dataset.href;
+    node.setAttribute('aria-disabled', String(disabled));
+    if (disabled) node.removeAttribute('href'); else node.href = node.dataset.href;
   });
 }
 
@@ -404,7 +390,6 @@ export function bootQualityView() {
       renderConclusion(element('evaluation-conclusion'),report,comparison);renderScenarios(report.cases,report);
       window.dispatchEvent(new CustomEvent('evaluation-report',{detail:report}));
     }});
-  element('quality-login-link').href = assistantLoginUrl(window.location.href);
   const selectView = () => {
     const {view, runId} = dashboardLocation(window.location.hash);
     const quality = view === '#evaluations';

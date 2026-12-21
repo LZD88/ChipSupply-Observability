@@ -45,16 +45,16 @@
     <section class="sidebar-section" aria-labelledby="application-nav-label">
       <div class="nav-label" id="application-nav-label">应用入口</div>
       <nav class="sidebar-links application-links" aria-label="业务应用">
-        <a href="http://localhost:3000" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-chat"/></svg><span>采购助手</span></span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
-        <a href="http://localhost:8082" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-grid"/></svg><span>ERP 平台</span></span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
+        <a data-service="assistant" data-path="/" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-chat"/></svg><span>采购助手</span></span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
+        <a data-service="erp" data-path="/" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-grid"/></svg><span>ERP 平台</span></span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
       </nav>
     </section>
     <section class="sidebar-section sidebar-tools" aria-labelledby="integration-nav-label">
       <div class="nav-label" id="integration-nav-label">配置与调用追踪</div>
       <nav class="sidebar-links integration-links" aria-label="配置与调用追踪">
-        <a href="http://localhost:18001" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-route"/></svg>Higress 模型网关</span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
-        <a href="http://localhost:18848/nacos" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-sliders"/></svg>Nacos 配置中心</span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
-        <a href="http://localhost:13000/project/chipchain-agent/traces" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-pulse"/></svg>Langfuse 调用追踪</span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
+        <a data-service="higress" data-path="/" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-route"/></svg>Higress 模型网关</span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
+        <a data-service="nacos" data-path="/nacos" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-sliders"/></svg>Nacos 配置中心</span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
+        <a data-service="langfuse" data-path="/project/chipchain-agent/traces" target="_blank" rel="noopener"><span class="app-link-label"><svg class="icon"><use href="#icon-pulse"/></svg>Langfuse 调用追踪</span><svg class="icon external-arrow"><use href="#icon-arrow"/></svg></a>
       </nav>
     </section>
     </div>
@@ -72,7 +72,7 @@
 
   <main id="main-content">
     <div id="releases-view" hidden>
-      <section class="intro"><div><span class="eyebrow">PROMPT RELEASE OBSERVATION</span><h1>提示词发布观测</h1><p>从固定评测到实际请求，查看每个版本的效果与发布依据。</p></div><a href="http://localhost:3000/#prompt-releases">打开提示词管理 ↗</a></section>
+      <section class="intro"><div><span class="eyebrow">PROMPT RELEASE OBSERVATION</span><h1>提示词发布观测</h1><p>从固定评测到实际请求，查看每个版本的效果与发布依据。</p></div><a data-service="assistant" data-path="/#prompt-releases">打开提示词管理 ↗</a></section>
       <div id="release-status" role="status"></div>
     <section class="kpi-grid" id="release-cards"></section>
       <section class="panel release-panel">
@@ -87,7 +87,7 @@
       <div><span class="eyebrow">OPERATIONS OVERVIEW</span><h1>Agent观测中心</h1><p>查看采购 Agent 的运行表现，定位环境与服务异常。</p></div>
       <span class="auto-refresh"><i></i>每 10 秒自动刷新</span>
     </section>
-    <section class="service-strip" aria-label="服务健康状态"><span class="strip-label">服务状态</span><div class="service-health" id="service-health"></div><a href="http://localhost:9090/targets" target="_blank" rel="noopener">查看采集目标 ↗</a></section>
+    <section class="service-strip" aria-label="服务健康状态"><span class="strip-label">服务状态</span><div class="service-health" id="service-health"></div><a data-service="prometheus" data-path="/targets" target="_blank" rel="noopener">查看采集目标 ↗</a></section>
 
       <section class="investigation-summary" aria-label="请求表现总览">
       <div class="investigation-heading"><div><span class="eyebrow">REQUEST EXPERIENCE</span><h2>先看体验，再定位问题</h2></div><label>统计窗口<select id="diagnostic-window"><option value="5">最近 5 分钟</option><option value="60" selected>最近 1 小时</option><option value="360">最近 6 小时</option><option value="1440">最近 24 小时</option><option value="10080">最近 7 天</option></select></label></div>
@@ -197,7 +197,7 @@
         <p>输入接口返回的 Trace ID，在 Tempo 中查看 Agent、MCP 与 ERP 的完整调用链。</p>
         <label for="trace-id">TRACE ID</label>
         <div class="trace-input"><input id="trace-id" placeholder="例如 TRC-A8F3…" autocomplete="off"><button id="open-trace">在 Grafana 中查询 ↗</button></div>
-        <div class="trace-links"><a href="http://localhost:3001/d/chipsupply-overview" target="_blank" rel="noopener">打开 Grafana 看板</a><a href="http://localhost:9090" target="_blank" rel="noopener">查询 Prometheus</a><a href="http://localhost:15672" target="_blank" rel="noopener">管理 RabbitMQ</a></div>
+        <div class="trace-links"><a data-service="grafana" data-path="/d/chipsupply-overview" target="_blank" rel="noopener">打开 Grafana 看板</a><a data-service="prometheus" data-path="/" target="_blank" rel="noopener">查询 Prometheus</a><a data-service="rabbitmq" data-path="/" target="_blank" rel="noopener">管理 RabbitMQ</a></div>
       </article>
     </section>
 </details>
@@ -214,7 +214,7 @@
       </div>
 
 
-      <div class="wb-run-actions"><span id="wb-progress">请选择一份报告</span><div><button id="wb-rerun" type="button" class="wb-primary" hidden disabled>重新运行</button><a id="wb-rerun-release" class="wb-primary" href="http://localhost:3000/#prompt-releases" hidden>前往提示词管理</a><button id="wb-cancel" type="button" class="wb-secondary" disabled>取消评测</button><button id="wb-baseline" type="button" class="wb-secondary" disabled>设为比较基线</button><button id="wb-export" type="button" class="wb-secondary" disabled>下载报告</button></div></div>
+      <div class="wb-run-actions"><span id="wb-progress">请选择一份报告</span><div><button id="wb-rerun" type="button" class="wb-primary" hidden disabled>重新运行</button><a id="wb-rerun-release" class="wb-primary" data-service="assistant" data-path="/#prompt-releases" hidden>前往提示词管理</a><button id="wb-cancel" type="button" class="wb-secondary" disabled>取消评测</button><button id="wb-baseline" type="button" class="wb-secondary" disabled>设为比较基线</button><button id="wb-export" type="button" class="wb-secondary" disabled>下载报告</button></div></div>
       <div class="evaluation-notice"><svg class="icon"><use href="#icon-check"/></svg><span>离线评测 / 测试证据<span class="notice-divider">·</span>基于固定场景的验证结果，不代表线上准确率或采购收益。</span></div>
       <section class="panel evaluation-landing"><div class="investigation-heading"><div><span class="eyebrow">RESULTS FIRST</span><h2>这次修改，有没有变好？</h2></div><div class="investigation-actions"><button data-open-workbench="task" class="wb-primary">新建评测</button><button data-open-workbench="experiment" class="wb-secondary">对比方案</button><button data-open-workbench="failures" class="wb-secondary">处理失败案例</button></div></div><div id="evaluation-conclusion" aria-live="polite">选择报告后查看结论。</div><h3>近期评测</h3><div id="evaluation-recent" class="evaluation-recent"></div></section>
       <details id="evaluation-trend" class="operational-details">
@@ -301,7 +301,7 @@
         </div>
       </section></details>
       <details id="quality-loop" class="panel quality-loop"><summary>用户反馈、评测集与评分校准</summary><div class="panel-head"><p id="quality-loop-status" role="status">展开后读取；审核和套件管理需要维护权限。</p><button id="quality-loop-refresh" class="wb-secondary" type="button">刷新</button></div><section><h2>待审核的用户反馈</h2><div id="quality-feedback-list"></div><div class="diagnostic-pagination"><button id="quality-feedback-prev" class="wb-secondary" type="button">上一页</button><span id="quality-feedback-page"></span><button id="quality-feedback-next" class="wb-secondary" type="button">下一页</button></div></section><section><h2>评测集管理</h2><div id="quality-suite-list"></div></section><section><h2>人工与模型评分分歧</h2><div id="quality-calibration"></div></section></details>
-      <div class="quality-empty-shell" id="quality-empty-shell"><div class="empty-illustration" aria-hidden="true"><svg class="icon"><use href="#icon-check"/></svg><span></span><span></span></div><div id="quality-state" class="quality-state" data-state="loading" role="status">正在读取持久化评测报告…</div><a class="empty-action" id="quality-login-link" href="http://localhost:3000" target="_blank" rel="noopener" hidden>前往采购助手登录 <span>↗</span></a></div>
+      <div class="quality-empty-shell" id="quality-empty-shell"><div class="empty-illustration" aria-hidden="true"><svg class="icon"><use href="#icon-check"/></svg><span></span><span></span></div><div id="quality-state" class="quality-state" data-state="loading" role="status">正在读取持久化评测报告…</div><a class="empty-action" id="quality-login-link" data-service="assistant" data-path="/" target="_blank" rel="noopener" hidden>前往采购助手登录 <span>↗</span></a></div>
       <div id="quality-content" hidden>
         <section class="quality-summary" aria-label="运行摘要">
           <article><span>场景执行</span><b id="quality-case-count">—</b><small id="quality-evidence-label">离线 / 测试证据</small></article>
@@ -332,8 +332,8 @@
             <div class="panel-head"><div><span class="panel-kicker">OPTIONAL LIVE LINKS</span><h2>实时遥测（可选）</h2></div></div>
             <p>关联实时指标与调用链。服务不可用时，仍可查看评测报告和场景证据。</p>
             <div class="quality-links">
-              <a id="quality-prometheus-link" data-label="Prometheus" data-href="http://localhost:9090" target="_blank" rel="noopener">Prometheus（状态未验证）</a>
-              <a id="quality-tempo-link" data-label="Tempo / Grafana" data-href="http://localhost:3001/explore" target="_blank" rel="noopener">Tempo / Grafana（状态未验证）</a>
+              <a id="quality-prometheus-link" data-label="Prometheus" data-service="prometheus" data-path="/" data-telemetry="prometheus" target="_blank" rel="noopener">Prometheus（状态未验证）</a>
+              <a id="quality-tempo-link" data-label="Tempo / Grafana" data-service="grafana" data-path="/explore" data-telemetry="tempo" target="_blank" rel="noopener">Tempo / Grafana（状态未验证）</a>
             </div>
           </article>
           </aside>

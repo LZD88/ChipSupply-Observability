@@ -88,6 +88,17 @@ class ProxyTests(unittest.TestCase):
     def setUp(self):
         self.opener = build_opener(ProxyHandler({}))
 
+    def test_public_service_links_only_expose_valid_browser_origins(self):
+        from unittest.mock import patch
+        config = {"GRAFANA_PUBLIC_URL": "https://graph.example.test/", "FRONTEND_PORT": "3005",
+                  "PROMETHEUS_PUBLIC_URL": "http://vm.example.test:9090",
+                  "RABBITMQ_PUBLIC_URL": "http://user@host", "ERP_PUBLIC_URL": "https://host:99999"}
+        with patch.dict("os.environ", config, clear=True), running(
+                partial(DashboardHandler, prometheus_url="http://internal:9090")) as dashboard:
+            with self.opener.open(dashboard + "/telemetry/links") as response:
+                self.assertEqual(json.load(response), {"grafanaUrl": "https://graph.example.test",
+                    "assistantPort": 3005, "prometheusUrl": "http://vm.example.test:9090"})
+
     def test_static_and_error_responses_carry_security_headers(self):
         with running(partial(DashboardHandler, prometheus_url="http://127.0.0.1:1")) as dashboard:
             for path in ("/", "/healthz", "/api/decisions/DEC-SECRET"):

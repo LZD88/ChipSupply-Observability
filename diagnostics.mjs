@@ -1,3 +1,4 @@
+import {setServiceLink} from './links.mjs';
 import {renderTimeline} from './investigation.mjs';
 import {queryBatch,metricNumber} from './prometheus.mjs';
 import {latestRefresh,refreshCoordinator} from './refresh.mjs';
@@ -127,8 +128,15 @@ export function bootDiagnostics() {
       const host=$('diagnostic-detail-content');host.replaceChildren(node('p',`${routes[data.route]||data.route} · ${outcomes[data.outcome]||data.outcome} · 全程 ${seconds(data.durationSeconds)}`),node('p',usageLabel(data.usage)),node('p',`首流事件 ${seconds(data.firstEventSeconds)} · 首答案 ${seconds(data.firstAnswerSeconds)}`),node('p',`查询编号 ${data.requestId}`,'diagnostic-id'));
       renderTimeline(host,data);
       const linked=node('button','查看反馈、审批与回归关联','wb-secondary');linked.type='button';linked.onclick=async()=>{linked.disabled=true;try{const response=await fetch('/api/feedback/requests/'+encodeURIComponent(id)+'/evidence',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});const evidence=await response.json();if(!response.ok)throw new Error(typeof evidence.detail==='string'?evidence.detail:'关联证据暂不可用');if(ticket!==detailSequence)return;const box=node('div',null,'quality-loop-card');box.append(node('p',evidence.limitation,'diagnostic-note'));for(const event of evidence.events||[])box.append(node('p',`${String(event.created_at||'').replace('T',' ')} · ${event.event_type}`));if(evidence.orderClaim)box.append(node('p',`订单执行 ${evidence.orderClaim.claim_state} · ${evidence.orderClaim.order_number||'尚未关联订单号'}`));if(evidence.feedback){box.append(node('p',`反馈 ${evidence.feedback.state}${evidence.feedback.failureId?' · 已导入回归':''}`));if(evidence.feedback.sourceRunId){const view=node('button','打开回归来源报告','wb-secondary');view.onclick=()=>{location.hash='evaluations';window.dispatchEvent(new CustomEvent('evaluation-open-run',{detail:{runId:evidence.feedback.sourceRunId}}));};box.append(view);}}if(!evidence.events?.length&&!evidence.orderClaim&&!evidence.feedback)box.append(node('p','尚无关联的审批、订单或反馈案例。'));linked.replaceWith(box);}catch(error){if(ticket===detailSequence){linked.disabled=false;linked.textContent=error.message;}}};host.append(linked);
-      if(data.links?.decisionId) {const url=new URL(location.href);url.port='3000';url.pathname='/';url.hash='';url.search=new URLSearchParams({decisionId:data.links.decisionId});const a=node('a','打开决策证据 ↗');a.href=url.href;a.target='_blank';a.rel='noopener';host.append(a);}
-      if(data.links?.orderId) {const url=new URL(location.href);url.port='8082';url.pathname='/';url.search='';url.hash='orders';const a=node('a',`前往 ERP 核对订单 ${data.links.orderId} ↗`);a.href=url.href;a.target='_blank';a.rel='noopener';host.append(a);}
+      if(data.links?.decisionId) {
+        const a=node('a','打开决策证据 ↗');
+        setServiceLink(a,'assistant','/?'+new URLSearchParams({decisionId:data.links.decisionId}));
+        a.target='_blank';a.rel='noopener';host.append(a);
+      }
+      if(data.links?.orderId) {
+        const a=node('a','前往 ERP 核对订单 '+data.links.orderId+' ↗');
+        setServiceLink(a,'erp','/#orders');a.target='_blank';a.rel='noopener';host.append(a);
+      }
       if(data.links?.langfuseTraceId) {
         try {
           const response=await fetch('/telemetry/langfuse/status',{signal:AbortSignal.timeout(4000),cache:'no-store'});
@@ -137,7 +145,10 @@ export function bootDiagnostics() {
           const url=service.baseUrl?new URL(service.baseUrl):null;
           if(service.available&&url&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password) {
             url.pathname=`/project/${encodeURIComponent(service.projectId)}/traces/${encodeURIComponent(data.links.langfuseTraceId)}`;url.hash='';url.search='';
-            const a=node('a','打开模型调用追踪 ↗');a.href=url.href;a.target='_blank';a.rel='noopener';host.append(a);
+            const a=node('a','打开模型调用追踪 ↗');
+            if(!['localhost','127.0.0.1','[::1]'].includes(url.hostname))a.dataset.fallbackOrigin=url.origin;
+            setServiceLink(a,'langfuse',url.pathname);
+            a.target='_blank';a.rel='noopener';host.append(a);
           } else host.append(node('p','模型追踪服务暂不可用，本地诊断仍可查看。','diagnostic-note'));
         } catch {host.append(node('p','模型追踪状态未知，本地诊断仍可查看。','diagnostic-note'));}
       } else host.append(node('p','本次未采集模型调用追踪；可继续查看本地阶段和用量。','diagnostic-note'));

@@ -1,3 +1,4 @@
+import {traceUrl} from './links.mjs';
 import {queryBatch} from './prometheus.mjs';
 import {refreshCoordinator} from './refresh.mjs';
 import {preparationQueries,renderPreparation} from './preparation.mjs';
@@ -182,7 +183,7 @@ async function refresh({signal,current}) {
 $('refresh').addEventListener('click', ()=>window.dispatchEvent(new Event('dashboard-refresh')));
 $('range').addEventListener('change', (event) => { state.rangeHours = Number(event.target.value); window.dispatchEvent(new Event('dashboard-refresh')); });
 document.querySelector('.operational-details').addEventListener('toggle',()=>window.dispatchEvent(new Event('dashboard-refresh')));
-$('open-trace').addEventListener('click', () => { const traceId = $('trace-id').value.trim(); if (!traceId) return toast('请先输入 Trace ID'); const left = encodeURIComponent(JSON.stringify({ datasource: 'tempo', queries: [{ refId: 'A', query: traceId, queryType: 'traceql' }], range: { from: 'now-1h', to: 'now' } })); window.open(`http://localhost:3001/explore?left=${left}`, '_blank', 'noopener'); });
+$('open-trace').addEventListener('click', () => { const traceId = $('trace-id').value.trim(); if (!traceId) return toast('请先输入 Trace ID'); window.open(traceUrl(traceId), '_blank', 'noopener'); });
 window.addEventListener('resize', (() => { let timer; return () => { clearTimeout(timer); timer = setTimeout(redrawCharts, 120); }; })());
 refreshCoordinator.add('legacy-observability',refresh,()=>!$('live-view').hidden&&!['#evaluations','#releases'].includes(location.hash.split('?')[0]));
 refreshCoordinator.tick();
