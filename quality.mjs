@@ -151,6 +151,7 @@ function showState(name, message = '', loginRequired = false) {
 }
 
 function showLoadError(error) {
+  window.dispatchEvent(new Event('evaluation-load-error'));
   const conclusion=element('evaluation-conclusion');if(conclusion)conclusion.textContent='报告未加载，暂不能给出评测结论。';
   element('evaluation-recent')?.replaceChildren();
   if ([401, 403].includes(error.status)) {
@@ -374,7 +375,11 @@ export function createQualityReads({request=api, active=()=>true, state=()=>{}, 
       if(!valid())return;
       const items=payload.items||[];
       const autoSelected=!selected&&items.length>0;
-      if(autoSelected)choose(items.find(item=>item.status==='COMPLETED')?.runId||items[0].runId);
+      if (autoSelected) {
+        const original = items.find(item => item.status === 'COMPLETED' && !item.retrySourceRunId)
+          || items.find(item => !item.retrySourceRunId);
+        choose(original?.runId || items[0].retrySourceRunId || items[0].runId);
+      }
       list(payload,selected);
       // A selection made while the list was loading already owns its report.
       if(generation!==selectionGeneration&&!autoSelected)return;
@@ -391,17 +396,18 @@ export function createQualityReads({request=api, active=()=>true, state=()=>{}, 
 }
 
 let qualityReads;
+const runLabel = run => (run.retrySourceRunId ? '定向重跑 · ' : '') + modeLabel(run.executionMode);
 function renderRuns(payload, selected) {
   const select=element('quality-run-select');clear(select);
   const recent=element('evaluation-recent');recent?.replaceChildren();
   for(const run of payload.items||[]) {
-    const option=textNode('option',`${modeLabel(run.executionMode)}${run.variant?.modelId&&['experiment','prompt-candidate'].includes(run.executionMode)?' · '+run.variant.modelId:''} · ${statusPresentation(run.status).label} · ${run.runId.slice(0,8)}`);
+    const option=textNode('option',`${runLabel(run)}${run.variant?.modelId&&['experiment','prompt-candidate'].includes(run.executionMode)?' · '+run.variant.modelId:''} · ${statusPresentation(run.status).label} · ${run.runId.slice(0,8)}`);
     option.value=run.runId;select.append(option);
   }
   if(selected&&![...select.options].some(option=>option.value===selected)){const option=textNode('option',`报告 ${selected.slice(0,8)}`);option.value=selected;select.append(option);}
   select.value=selected;
   for(const run of (payload.items||[]).slice(0,6)) {
-    const button=textNode('button',`${statusPresentation(run.status).label} · ${modeLabel(run.executionMode)} · ${run.variant?.modelId||'固定规则'} · ${String(run.createdAt||'').replace('T',' ').slice(0,16)}`,'recent-run');
+    const button=textNode('button',`${statusPresentation(run.status).label} · ${runLabel(run)} · ${run.variant?.modelId||'固定规则'} · ${String(run.createdAt||'').replace('T',' ').slice(0,16)}`,'recent-run');
     button.onclick=()=>qualityReads.select(run.runId);recent?.append(button);
   }
 }

@@ -429,3 +429,31 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
   border-top:2px dashed #a9bab3;
 }
 .trend-failures { overflow-wrap:anywhere; }
+
+/* 评测报告中的定向重跑 */
+.retry-panel { margin: 18px 0 24px; padding: 18px 20px; border: 1px solid #badfd2; border-radius: 12px; background: #f3faf7; color: #264839; }
+.retry-heading, .retry-options, .retry-history { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.retry-heading { justify-content: space-between; }
+.retry-heading h3 { margin: 0; font-size: 17px; }
+.retry-options, .retry-metrics { margin: 14px 0 8px; }
+.retry-options label { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 14px; background: white; border: 1px solid #dbe6e0; border-radius: 8px; cursor: pointer; }
+.retry-options label:has(:checked) { color: #105842; border-color: #72b9a2; }
+.retry-options input { margin: 0; width: 16px; height: 16px; accent-color: var(--green); }
+.retry-options b { font-variant-numeric: tabular-nums; }
+.retry-panel p { margin: 8px 0 0; }
+.retry-panel :is(.wb-error, .retry-history):empty { display: none; }
+.retry-history { margin-top: 14px; padding-top: 14px; border-top: 1px solid #d7e9e1; font-size: 13px; }
+.retry-history button { white-space: normal; padding: 6px 10px; }
+.retry-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.retry-metrics > div { color: #4f675d; background: #fff; padding: 12px 16px; border-radius: 8px; font-size: 13px; }
+.retry-metrics strong { display: block; font-size: 17px; color: #214535; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.retry-results { font-size: 14px; margin-top: 12px; }
+.retry-results summary { cursor: pointer; font-weight: 600; }
+.retry-row { display: grid; grid-template-columns: 2fr 1fr 1.5fr; gap: 10px; padding: 9px 0; border-bottom: 1px solid #d7e9e1; overflow-wrap: anywhere; }
+.retry-passed { color: #106348; }
+@media (max-width: 650px) {
+  .retry-panel { padding: 14px; }
+  .retry-metrics { grid-template-columns: 1fr; }
+  .retry-row { grid-template-columns: 1fr 1.5fr; gap: 4px; }
+  .retry-row span:first-child { grid-column: 1 / -1; }
+}

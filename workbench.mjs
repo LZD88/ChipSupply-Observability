@@ -1,5 +1,5 @@
 import { caseStatus, metricPresentation, statusPresentation } from './quality.mjs';
-import { pairedText, latencyText, scenarioProgress } from './conclusions.mjs';
+import { pairedText, latencyText, scenarioProgress, retryReason } from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
 
 const $ = id => document.getElementById(id);
@@ -20,7 +20,7 @@ function node(tag, text, className) { const n = document.createElement(tag); n.t
 function option(value, text) { const n = node('option', text); n.value = value; return n; }
 function message(text, error = false) { $('wb-message').textContent = text; $('wb-message').classList.toggle('wb-error', error); }
 async function api(path, method = 'GET', body) {
-  const creating = method === 'POST' && (/^\/(tasks|experiments)$/.test(path) || /^\/(?:failures\/[A-Za-z0-9-]+\/replay|runs\/[A-Za-z0-9-]+\/rerun)$/.test(path));
+  const creating = method === 'POST' && (/^\/(tasks|experiments)$/.test(path) || /^\/(?:failures\/[A-Za-z0-9-]+\/replay|runs\/[A-Za-z0-9-]+\/(?:rerun|retry-failed))$/.test(path));
   const attempt = creating ? creationToken(path,body) : null;
   const response = await readFetch(`/api/evaluations${path}`, { method, credentials: 'same-origin', cache: 'no-store',
     headers: { Accept: 'application/json', ...(method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Requested-With': 'DeepAgent' }), ...(attempt ? {'Idempotency-Key':attempt.key} : {}) },
@@ -47,7 +47,7 @@ async function loadQueue() {
 }
 function access() {
   document.querySelectorAll('[data-maintain]').forEach(n => { n.disabled = busy || !catalog?.canMaintain || n.dataset.replaying === 'true'; });
-  if (report) updateRun(report);
+  if (report) updateRun(report, false);
 }
 async function act(fn) {
   if (busy) return;
@@ -281,7 +281,7 @@ async function loadExperiments() {
   if ([...select.options].some(o => o.value === selected)) select.value = selected;
   for (const suffix of ['a', 'b']) {
     const field = $(`wb-compare-${suffix}`), previous = field.value;
-    field.replaceChildren(...runs.items.map(r => option(r.runId, `${r.runId.slice(0, 8)} · ${statusPresentation(r.status).label} · ${r.variant?.modelId || r.executionMode} · ${r.variant?.promptVersion || '默认'}`)));
+    field.replaceChildren(...runs.items.filter(r => !r.retrySourceRunId).map(r => option(r.runId, `${r.runId.slice(0, 8)} · ${statusPresentation(r.status).label} · ${r.variant?.modelId || r.executionMode} · ${r.variant?.promptVersion || '默认'}`)));
     if ([...field.options].some(o => o.value === previous)) field.value = previous;
     else if (suffix === 'b' && field.options.length > 1) field.selectedIndex = 1;
   }
@@ -438,11 +438,188 @@ export function runProgressLabel(report) {
   return text.join(' · ');
 }
 
-function updateRun(value) {
+export function retrySelection(counts, checked) {
+  const categories = Object.keys(counts).filter(key => checked.has(key) && counts[key] > 0).sort();
+  return {categories, expectedCount: categories.reduce((sum, key) => sum + counts[key], 0)};
+}
+
+export function retryUsageLabel(usage) {
+  if (!usage) return '暂无记录';
+  const tokens = Number.isFinite(usage.totalTokens) ? usage.totalTokens.toLocaleString('zh-CN') + ' Token' : '用量未知';
+  if (!Number.isFinite(usage.cost)) return tokens + ' · 费用未知';
+  const amount = usage.cost > 0 && usage.cost < 1e-8 ? '<0.00000001' :
+    usage.cost.toLocaleString('zh-CN', {maximumFractionDigits: 8});
+  return tokens + ' · ' + amount + (usage.currency ? ' ' + usage.currency : '');
+}
+
+function retryLink(label, id, open) {
+  const button = node('button', label, 'wb-secondary');
+  button.type = 'button';
+  button.onclick = () => open(id);
+  return button;
+}
+
+function renderRetryResult(host, summary, open) {
+  const title = node('div', '', 'retry-heading');
+  title.append(node('h3', '定向重跑 · ' + summary.recoveredCount + ' / ' + summary.selectedCount + ' 条通过'),
+    retryLink('查看原报告', summary.sourceRunId, open));
+  const metrics = node('div', '', 'retry-metrics');
+  for (const [label, usage] of [['本次已记录', summary.actual], ['预计节省', summary.estimatedSaved]]) {
+    const card = node('div', label + (usage ? ' · ' + usage.sampleCount + ' 条' : ''));
+    card.append(node('strong', retryUsageLabel(usage)));
+    metrics.append(card);
+  }
+  const list = node('details', '', 'retry-results');
+  list.open = summary.selectedCount <= 5;
+  list.append(node('summary', '逐条对照原结果与本次结果'));
+  for (const change of summary.changes) {
+    const row = node('div', '', 'retry-row');
+    row.append(node('span', (names[change.scenarioId] || change.scenarioId) + ' · 第 ' + change.repetition + ' 次'),
+      node('span', retryReason(change.category)), node('strong', statusPresentation(change.status).label + ' → ' +
+        (change.after ? statusPresentation(change.after).label : '暂无结果'), change.after === 'PASSED' ? 'retry-passed' : ''));
+    list.append(row);
+  }
+  host.append(title, metrics, node('p', '按原报告中跳过的样本估算节省。只统计主执行，费用按记录单价估算，不含辅助评分。', 'diagnostic-note'),
+    list, node('p', '仅供排查，原报告保持不变。本次结果不能设为基线或用于发布。', 'diagnostic-note'));
+}
+
+export function createRetryPanel(host, {request = api, open = openRun, confirm = text => window.confirm(text)} = {}) {
+  const pending = new Map();
+  let current, selected, sync, renderId = 0;
+  function clear() {
+    ++renderId;
+    current = selected = sync = undefined;
+    host.hidden = true;
+    host.replaceChildren();
+  }
+  function show(value, maintain, busy) {
+    const plan = value.analysis?.retry;
+    if (value.runId !== current?.runId) clear();
+    current = value;
+    const ticket = ++renderId;
+    const active = () => ticket === renderId;
+    host.replaceChildren();
+    host.hidden = true;
+    sync = undefined;
+    if (value.retrySummary) {
+      host.hidden = false;
+      renderRetryResult(host, value.retrySummary, open);
+      return;
+    }
+    if (!plan || ['QUEUED', 'RUNNING'].includes(value.status)) return;
+    if (!plan.eligible || !Object.keys(plan.counts || {}).length) {
+      if (plan.blockedReason && value.analysis.failedCases !== 0) {
+        host.hidden = false;
+        host.append(node('p', plan.blockedReason, 'diagnostic-note'));
+      }
+      return;
+    }
+    host.hidden = false;
+    const heading = node('div', '', 'retry-heading'), action = node('button', '', 'wb-primary');
+    action.type = 'button';
+    heading.append(node('h3', '只重跑失败样本'), action);
+    const choices = node('div', '', 'retry-options'), info = node('span', '', 'diagnostic-note');
+    info.setAttribute('role', 'status');
+    const feedback = node('p', '', 'wb-error');
+    feedback.setAttribute('role', 'alert');
+    const history = node('div', '', 'retry-history');
+    host.append(heading, choices, info, feedback, history);
+    selected ??= new Set(Object.keys(plan.counts));
+    const checks = [];
+    let historyState = 'loading';
+    function update() {
+      const {expectedCount} = retrySelection(plan.counts, selected);
+      action.textContent = expectedCount ? '重跑 ' + expectedCount + ' 条' : '请选择原因';
+      const submitting = pending.has(value.runId);
+      const disabled = !maintain || busy || submitting || historyState !== 'ready';
+      action.disabled = disabled || !expectedCount;
+      checks.forEach(input => { input.disabled = disabled; });
+      if (!maintain) info.textContent = '仅有评测维护权限的账号可以重跑。';
+      else if (submitting) info.textContent = '正在创建重跑任务…';
+      else if (historyState === 'loading') info.textContent = '正在核对重跑记录…';
+      else if (historyState === 'failed') info.textContent = '暂时无法核对重跑记录，请刷新报告后再试。';
+      else if (historyState === 'active') info.textContent = '已有重跑任务，请查看下方记录。';
+      else info.textContent = '已选 ' + expectedCount + ' 条，跳过 ' + (value.analysis.sampleCount - expectedCount) + ' 条。将生成新报告，保留原结果。';
+    }
+    sync = (allowed = maintain, working = busy) => { maintain = allowed; busy = working; update(); };
+    for (const [key, count] of Object.entries(plan.counts)) {
+      const label = node('label', ''), input = node('input', '');
+      input.type = 'checkbox';
+      input.value = key;
+      input.checked = selected.has(key);
+      input.onchange = () => {
+        if (input.checked) selected.add(key); else selected.delete(key);
+        update();
+      };
+      checks.push(input);
+      label.append(input, node('span', retryReason(key)), node('b', String(count)));
+      choices.append(label);
+    }
+    update();
+    const path = '/runs/' + encodeURIComponent(value.runId);
+    let historyVersion = 0;
+    const loadHistory = async () => {
+      const version = ++historyVersion;
+      historyState = 'loading';
+      update();
+      try {
+        const {items} = await request(path + '/retries');
+        if (!active() || version !== historyVersion) return;
+        historyState = items.some(item => ['QUEUED', 'RUNNING'].includes(item.status)) ? 'active' : 'ready';
+        update();
+        history.replaceChildren();
+        if (items.length) {
+          history.append(node('b', '最近重跑'));
+          for (const item of items) {
+            const date = new Date(item.createdAt && !/(Z|[+-]\d\d:\d\d)$/.test(item.createdAt) ? item.createdAt + 'Z' : item.createdAt);
+            const time = Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN', {hour12: false}) : '';
+            history.append(retryLink(time + ' · ' + item.sampleCount + ' 条 · ' + statusPresentation(item.status).label, item.runId, open));
+          }
+        }
+      } catch {
+        if (!active() || version !== historyVersion) return;
+        historyState = 'failed';
+        update();
+      }
+    };
+    // Returning to a report with a pending write should refresh its history, never steal navigation.
+    const previous = pending.get(value.runId);
+    if (previous) {
+      const reload = () => { if (active()) loadHistory(); };
+      previous.then(reload, reload);
+    } else loadHistory();
+    action.onclick = async () => {
+      if (!active() || action.disabled || pending.has(value.runId)) return;
+      const body = retrySelection(plan.counts, selected);
+      const charge = ['experiment', 'prompt-candidate'].includes(value.executionMode) ? '将再次调用模型，可能产生费用。' : '';
+      if (!confirm('只重跑选中的 ' + body.expectedCount + ' 条失败样本？' + charge + '原报告会保留。')) return;
+      feedback.textContent = '';
+      const submitted = Promise.resolve().then(() => request(path + '/retry-failed', 'POST', body));
+      pending.set(value.runId, submitted);
+      update();
+      try {
+        const result = await submitted;
+        if (active()) open(result.runId);
+      } catch (error) {
+        if (active()) {
+          feedback.textContent = error.message;
+          loadHistory();
+        }
+      } finally {
+        pending.delete(value.runId);
+        if (active()) update();
+      }
+    };
+  }
+  return {show, clear, access: (maintain, busy) => sync?.(maintain, busy)};
+}
+
+let retryPanel;
+function updateRun(value, redraw = true) {
   report = value;
   const active = ['QUEUED', 'RUNNING'].includes(report.status);
   $('wb-progress').textContent = runProgressLabel(report);
-  const retriesExhausted = report.status === 'FAILED' && report.aggregate?.reason === 'worker_lease_retry_exhausted';
+  const retriesExhausted = !report.manifest?.retry && report.status === 'FAILED' && report.aggregate?.reason === 'worker_lease_retry_exhausted';
   if (retriesExhausted) $('wb-progress').append(' · 执行进程多次中断，已停止自动重试');
   const promptCandidate = report.executionMode === 'prompt-candidate';
   $('wb-rerun-release').hidden = !retriesExhausted || !promptCandidate;
@@ -450,8 +627,10 @@ function updateRun(value) {
   rerun.hidden = !retriesExhausted || promptCandidate || !catalog?.canMaintain;
   rerun.disabled = rerun.hidden || busy;
   $('wb-cancel').disabled = !catalog?.canMaintain || !active || !!report.cancelRequestedAt || busy;
-  $('wb-baseline').disabled = !catalog?.canMaintain || report.status !== 'COMPLETED' || report.executionMode === 'prompt-candidate' || busy;
+  $('wb-baseline').disabled = !!report.manifest?.retry || !catalog?.canMaintain || report.status !== 'COMPLETED' || report.executionMode === 'prompt-candidate' || busy;
   $('wb-export').disabled = false;
+  if (redraw) retryPanel.show(report, !!catalog?.canMaintain, busy);
+  else retryPanel.access(!!catalog?.canMaintain, busy);
 }
 async function initialize() {
   loadQueue();
@@ -499,6 +678,16 @@ if (typeof document !== 'undefined' && $('evaluation-workbench')) {
   $('wb-cancel').onclick = () => act(async () => { await api(`/runs/${report.runId}/cancel`, 'POST', {}); message('已请求取消。已产生的结果会保留，取消后的报告不能设置基线。'); openRun(report.runId); });
   $('wb-baseline').onclick = () => act(async () => { await api('/baselines', 'PUT', { runId: report.runId, suiteId: report.suiteId, executionMode: report.executionMode }); message('已设为比较基线，后续相同场景的报告会自动对照。'); openRun(report.runId); });
   $('wb-export').onclick = () => { const link = document.createElement('a'); link.href = `/api/evaluations/runs/${report.runId}/export`; link.download = `evaluation-${report.runId}.json`; link.click(); };
+  retryPanel = createRetryPanel($('evaluation-retry'));
+  const clearReport = () => {
+    report = undefined;
+    retryPanel.clear();
+    for (const id of ['wb-export', 'wb-cancel', 'wb-baseline', 'wb-rerun']) $(id).disabled = true;
+    $('wb-rerun').hidden = $('wb-rerun-release').hidden = true;
+    $('wb-progress').textContent = '等待报告';
+  };
+  window.addEventListener('evaluation-selection', clearReport);
+  window.addEventListener('evaluation-load-error', clearReport);
   window.addEventListener('evaluation-report', event => updateRun(event.detail));
   window.addEventListener('evaluation-capture', event => act(async () => { const { runId, scenarioId, repetition } = event.detail; await api('/failures', 'POST', { runId, scenarioId, repetition, title: `${names[scenarioId] || scenarioId} · 回归检查` }); message('已保存失败案例，可在“失败案例”中修复后重跑。'); await loadFailures(); selectTab('failures'); }));
   window.addEventListener('hashchange', () => { if (window.location.hash.split('?')[0] === '#evaluations' && !catalog) act(initialize); });

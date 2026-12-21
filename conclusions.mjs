@@ -23,14 +23,16 @@ export function conclusionText(report,comparison){
  if(!analysis)return '旧报告未附结论分析，可查看原始指标与证据。';
  const parts=[labels[analysis.conclusion]||analysis.conclusion,`${analysis.sampleCount} 个执行样本 · ${analysis.failedCases} 个未通过/未完成`];
  if(analysis.pendingCount)parts.push(`${analysis.pendingCount} 个待复核，未计入通过率`);
+ if(report.manifest?.retry)return '定向重跑 · 仅供排查 · ' + parts.join('，');
  if(!comparison)parts.push('没有兼容基线结论，不能判断相对改善');
  else if(comparison.comparison?.paired)parts.push(pairedText(comparison.comparison.paired));
  return parts.join('；');
 }
-const sources = {model:'模型', prompt:'提示词', tool:'工具调用', data:'数据源', timeout:'超时', other:'执行状态', unknown:'待排查'};
+const sources = {...groups, model:'模型调用或回答', prompt:'提示词', tool:'工具调用', data:'数据源', timeout:'超时', other:'执行状态', unknown:'待排查'};
+export const retryReason = category => Object.hasOwn(sources, category) ? sources[category] : '待排查';
 export function attributionRows(analysis) {
   return (analysis?.attributions || []).map(item => ({
-    label: (sources[item.category] || '待排查') + (item.inferred ? ' · 线索' : ''),
+    label: retryReason(item.category) + (item.inferred ? ' · 线索' : ''),
     caseKey: item.scenarioId + ':' + item.repetition,
     detail: item.scenarioId + ' · 第 ' + item.repetition + ' 次 · ' + item.evidence,
   }));
@@ -62,7 +64,9 @@ export function scenarioProgress(s) {
 
 export function renderConclusion(host,report,comparison){
  if(!host)return;host.replaceChildren(node('h3',conclusionText(report,comparison)));
- for(const [key,count] of Object.entries(report.analysis?.failureGroups||{}))host.append(node('span',`${groups[key]||key} ${count}`,'conclusion-tag'));
+ const counts = report.analysis?.retry?.counts;
+ const groupsToShow = counts && Object.keys(counts).length ? counts : report.analysis?.failureGroups || {};
+ for (const [key, count] of Object.entries(groupsToShow)) host.append(node('span', retryReason(key) + ' ' + count, 'conclusion-tag'));
  renderAttribution(host,report.analysis);
  const pairs=comparison?.comparison?.paired;
  if(pairs)host.append(node('p',`未配对：基线 ${pairs.baselineUnmatched} / 当前 ${pairs.candidateUnmatched}。${latencyText(pairs)}。`,'diagnostic-note'));
