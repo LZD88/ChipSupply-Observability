@@ -7,8 +7,8 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{reso
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const run=(id,status='COMPLETED')=>({runId:id,status,suiteId:'suite',executionMode:'rule-contract'});
 function harness(request) {
- const values={reports:[],lists:[],errors:[],states:[],selection:[],timers:[]};let active=true;
- const reads=createQualityReads({request,active:()=>active,report:value=>values.reports.push(value.runId),list:(_,selected)=>values.lists.push(selected),state:state=>values.states.push(state),error:error=>values.errors.push(error.message),selection:id=>values.selection.push(id),schedule:callback=>{values.timers.push(callback);return values.timers.length;},unschedule:()=>{}});
+ const values={reports:[],related:[],lists:[],errors:[],states:[],selection:[],timers:[]};let active=true;
+ const reads=createQualityReads({request,active:()=>active,report:value=>values.reports.push(value.runId),related:(r,b,c,m)=>values.related.push([r.runId,b?.runId,c,m]),list:(_,selected)=>values.lists.push(selected),state:state=>values.states.push(state),error:error=>values.errors.push(error.message),selection:id=>values.selection.push(id),schedule:callback=>{values.timers.push(callback);return values.timers.length;},unschedule:()=>{}});
  return {reads,values,leave(){active=false;reads.cancel();}};
 }
 
@@ -20,7 +20,7 @@ test('actual report chain rejects late A failure, stale baseline and stale clean
  assert.deepEqual(h.values.reports,['B']);assert.deepEqual(h.values.errors,[]);assert.equal(h.values.states.at(-1),'ready');
  const baselineA=deferred();
  const next=harness(path=>path==='/runs/A'?Promise.resolve(run('A')):path==='/runs/B'?Promise.resolve(run('B')):path.startsWith('/baselines')?baselineA.promise:Promise.resolve({}));
- const first=next.reads.select('A');await flush();const second=next.reads.select('B');baselineA.resolve({runId:'B'});await Promise.all([first,second]);assert.deepEqual(next.values.reports,['B']);
+ const first=next.reads.select('A');await flush();const second=next.reads.select('B');baselineA.resolve({runId:'B'});await Promise.all([first,second]);assert.deepEqual(next.values.reports,['A','B']);assert.deepEqual(next.values.related.map(item=>item[0]),['B']);
 });
 
 test('late lists preserve a newer selection/deep link, and late list errors do not clear it',async()=>{
@@ -60,4 +60,51 @@ test('read navigation during a mutation never resends the mutation or loses late
  const a=deferred();const reads=createQualityLoopReads({request:path=>path.endsWith('A')?a.promise:Promise.resolve({}),calibration:(_,id)=>published.push(id)});
  const saving=mutation();await mutation();const first=reads.calibration('A');reads.calibration('B');const latest=reads.calibration('C');a.resolve({});await first;await latest;write.resolve();await saving;
  assert.equal(writes,1);assert.deepEqual(published,['C']);
+});
+
+test('a failed or delayed baseline cannot block the running report or its next poll',async()=>{
+ const baseline=deferred();let count=0;
+ const h=harness(path=>path.startsWith('/runs/')?Promise.resolve(run('A',++count===1?'RUNNING':'COMPLETED')):baseline.promise);
+ const loading=h.reads.select('A');await flush();
+ assert.deepEqual(h.values.reports,['A']);
+ assert.equal(h.values.timers.length,1);
+ baseline.reject(Object.assign(new Error('offline'),{status:503}));await loading;
+ assert.equal(h.values.states.at(-1),'ready');assert.deepEqual(h.values.errors,[]);
+ assert.ok(h.values.related[0][3]);
+ await h.values.timers[0]();
+ assert.equal(count,2);assert.deepEqual(h.values.reports,['A','A']);
+});
+
+test('comparison outage preserves the loaded baseline and publishes the report only once',async()=>{
+ const h=harness(async path=>{
+   if(path.startsWith('/runs/'))return run('A');
+   if(path.startsWith('/baselines/'))return {runId:'B'};
+   throw Object.assign(new Error('offline'),{status:503});
+ });
+ await h.reads.select('A');
+ assert.deepEqual(h.values.reports,['A']);assert.deepEqual(h.values.errors,[]);
+ const [,baseline,comparison,message]=h.values.related.at(-1);
+ assert.equal(baseline,'B');assert.equal(comparison,null);assert.ok(message);
+});
+
+test('polling supersedes a still pending baseline and ignores its late response',async()=>{
+ const old=deferred();let polls=0;
+ const h=harness(path=>{
+   if(path.startsWith('/runs/'))return Promise.resolve(run('A',++polls===1?'RUNNING':'COMPLETED'));
+   return polls===1?old.promise:Promise.resolve({runId:'A'});
+ });
+ const loading=h.reads.select('A');await flush();
+ await h.values.timers[0]();
+ old.resolve({runId:'stale'});await loading;
+ assert.equal(polls,2);assert.deepEqual(h.values.related.map(row=>row[1]),['A']);
+});
+
+test('an expired session while loading the baseline still requests login',async()=>{
+ const h=harness(async path=>{
+   if(path.startsWith('/runs/'))return run('A','RUNNING');
+   throw Object.assign(new Error('expired'),{status:401});
+ });
+ await h.reads.select('A');assert.deepEqual(h.values.errors,['expired']);
+ await h.values.timers[0]();
+ assert.equal(h.values.reports.length,1);
 });

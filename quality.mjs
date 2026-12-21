@@ -169,7 +169,7 @@ const metricLabels = {
   advisory_review_cost:'辅助评分费用（独立）',
 };
 
-function renderRunHeader(report, baseline) {
+function renderRunHeader(report) {
   const status = statusPresentation(report.status);
   const badge = element('quality-run-status');
   badge.textContent = status.label;
@@ -179,7 +179,6 @@ function renderRunHeader(report, baseline) {
   const environment = report.manifest?.environment;
   element('quality-environment').textContent = ({ 'isolated-test': '隔离测试', local: '本地', ci: 'CI', staging: '预发布' })[environment] || environment || '未记录';
   element('quality-mode').textContent = modeLabel(report.executionMode || report.manifest?.executionMode);
-  element('quality-baseline').textContent = baseline?.runId || '未设置';
   element('quality-evidence-label').textContent = '离线 / 测试证据';
   element('quality-case-count').textContent = `${(report.cases || []).length} 次`;
   element('quality-incomplete').hidden = !status.incomplete;
@@ -271,11 +270,11 @@ function renderScenarios(cases,report={}) {
   updateTelemetry();
 }
 
-function renderRegressions(payload) {
+function renderRegressions(payload, message) {
   const host = element('quality-regressions'); clear(host);
   const items = regressionItems(payload);
   if (!items.length) {
-    host.append(textNode('li', payload ? '未发现相对基线的回归' : '无可比较基线'));
+    host.append(textNode('li', message || (payload ? '未发现相对基线的回归' : '无可比较基线')));
     return;
   }
   items.forEach((item) => host.append(textNode('li', item.label, `regression-${item.kind}`)));
@@ -313,7 +312,7 @@ async function probeTelemetry() {
 // These are the production API orchestration paths, also exercised with delayed
 // transports in Node. Every publication (including errors/timers) owns a domain.
 export function createQualityReads({request=api, active=()=>true, state=()=>{}, error=()=>{},
-  list=()=>{}, report=()=>{}, selection=()=>{}, schedule=setTimeout, unschedule=clearTimeout}={}) {
+  list=()=>{}, report=()=>{}, related=()=>{}, selection=()=>{}, schedule=setTimeout, unschedule=clearTimeout}={}) {
   let selected='', selectionGeneration=0, timer;
   const stopTimer=()=>{unschedule(timer);timer=undefined;};
   const reports=latestRefresh(async({signal,current},runId,quiet)=>{
@@ -324,16 +323,45 @@ export function createQualityReads({request=api, active=()=>true, state=()=>{}, 
     try {
       const value=await request(`/runs/${encodeURIComponent(runId)}`,signal);
       if(!valid())return;
-      let baseline=null,comparison=null;
+      report(value,quiet);
+      state('ready');
+      if(['QUEUED','RUNNING'].includes(value.status)) {
+        timer=schedule(()=>{if(valid())return reports.run(runId,true);},3000);
+      }
+      if (value.manifest?.retry) {
+        related(value, null, null, '定向重跑仅供排查，不参与基线对比');
+        return;
+      }
+      // Only the comparison depends on the baseline. Neither owns the main report.
+      let baseline;
       try {
         baseline=await request(`/baselines/${encodeURIComponent(value.suiteId)}/${encodeURIComponent(value.executionMode)}`,signal);
-        if(!valid())return;
-        if(value.status==='COMPLETED'&&baseline.runId!==value.runId)comparison=await request(`/comparisons?candidateRunId=${encodeURIComponent(value.runId)}&baselineRunId=${encodeURIComponent(baseline.runId)}`,signal);
-      } catch(failure) {if(!valid())return;if(![404,409,422].includes(failure.status))throw failure;}
+      } catch(failure) {
+        if([401,403].includes(failure.status))throw failure;
+        if(valid())related(value,null,null,failure.status===404?'未设置基线':'基线暂时不可用');
+        return;
+      }
       if(!valid())return;
-      report(value,baseline,comparison);state('ready');
-      if(['QUEUED','RUNNING'].includes(value.status))timer=schedule(()=>{if(valid())reports.run(runId,true);},3000);
-    } catch(failure) {if(valid())error(failure);}
+      const compare=value.status==='COMPLETED'&&baseline?.runId&&baseline.runId!==value.runId;
+      const pending=['QUEUED','RUNNING'].includes(value.status);
+      related(value,baseline,null,compare?'正在加载对比结果…':pending?'运行完成后可对比':'');
+      if(!compare)return;
+      let comparison;
+      try {
+        comparison=await request(`/comparisons?candidateRunId=${encodeURIComponent(value.runId)}&baselineRunId=${encodeURIComponent(baseline.runId)}`,signal);
+      } catch(failure) {
+        if([401,403].includes(failure.status))throw failure;
+        if(valid())related(value,baseline,null,[404,409,422].includes(failure.status)?'当前报告与基线不可比较':'对比结果暂时不可用');
+        return;
+      }
+      if(valid())related(value,baseline,comparison,'');
+    } catch(failure) {
+      if(valid()){
+        stopTimer();
+        reports.cancel();
+        error(failure);
+      }
+    }
   });
   const choose=(runId)=>{selected=runId||'';++selectionGeneration;reports.cancel();stopTimer();selection(selected);};
   const lists=latestRefresh(async({signal,current})=>{
@@ -385,10 +413,19 @@ export function bootQualityView() {
   qualityReads=createQualityReads({active:()=>!document.hidden&&!qualityView.hidden,
     state:showState,error:showLoadError,list:renderRuns,
     selection:runId=>{element('quality-run-select').value=runId;window.dispatchEvent(new CustomEvent('evaluation-selection',{detail:{runId}}));},
-    report:(report,baseline,comparison)=>{
-      renderRunHeader(report,baseline);renderMetrics(report.metrics);renderRegressions(comparison);
-      renderConclusion(element('evaluation-conclusion'),report,comparison);renderScenarios(report.cases,report);
+    report:(report,quiet)=>{
+      renderRunHeader(report);renderMetrics(report.metrics);
+      if(!quiet || !['QUEUED','RUNNING'].includes(report.status)){
+        element('quality-baseline').textContent='读取中…';
+        renderRegressions(null,'正在加载基线…');
+      }
+      renderConclusion(element('evaluation-conclusion'),report,null);renderScenarios(report.cases,report);
       window.dispatchEvent(new CustomEvent('evaluation-report',{detail:report}));
+    },
+    related:(report,baseline,comparison,message)=>{
+      element('quality-baseline').textContent=baseline?.runId || message || '未设置';
+      renderRegressions(comparison,message);
+      if(comparison)renderConclusion(element('evaluation-conclusion'),report,comparison);
     }});
   const selectView = () => {
     const {view, runId} = dashboardLocation(window.location.hash);
