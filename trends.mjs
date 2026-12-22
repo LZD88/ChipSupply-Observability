@@ -84,6 +84,13 @@ function metricChart(points, metric, openRun) {
   return chart;
 }
 
+export function failureGroups(segment) {
+  return [
+    {type:'answer', label:'回答多次未通过', items:segment.repeatedFailures},
+    {type:'execution', label:'多次执行异常', items:segment.repeatedExecutionErrors},
+  ].filter(group => group.items?.length);
+}
+
 function render(data, metric, openRun) {
   const host=byId('trend-series');
   host.replaceChildren();
@@ -99,9 +106,10 @@ function render(data, metric, openRun) {
       if(index>0)group.append(node('p',metric==='cost'?'费用覆盖或计价口径变化':'样本耗时覆盖变化','trend-boundary'));
       group.append(metricChart(points,metric,openRun));
     }
-    if(segment.repeatedFailures.length)group.append(node('p',
-      '多次未通过：'+segment.repeatedFailures.map(item=>`${item.scenarioId}（${item.failedRuns} 次运行）`).join('、'),
-      'diagnostic-note trend-failures'));
+    for (const {label, items} of failureGroups(segment)) {
+      const details = items.map(item => `${item.scenarioId}（${item.failedRuns} 次运行）`).join('、');
+      group.append(node('p', label + ' · ' + details, 'diagnostic-note trend-failures'));
+    }
     host.append(group);
   }
 }
