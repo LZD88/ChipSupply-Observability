@@ -79,6 +79,13 @@ async function api(path,signal,resource='requests') {
 function liveDiagnosticsVisible(){
   return !document.getElementById('live-view').hidden && !['#evaluations','#releases'].includes(location.hash.split('?')[0]);
 }
+export function orderLinkPath(id) {
+  if (typeof id !== 'string' && !Number.isSafeInteger(id)) return null;
+  const value = String(id);
+  if (!/^[1-9][0-9]{0,18}$/.test(value) || BigInt(value) > 9223372036854775807n) return null;
+  return '/#orders?orderId=' + value;
+}
+
 export function bootDiagnostics() {
   const $=id=>document.getElementById(id);if(!$('route-diagnostics'))return;
   let page=1, sequence=0, detailSequence=0,listController;
@@ -133,9 +140,10 @@ export function bootDiagnostics() {
         setServiceLink(a,'assistant','/?'+new URLSearchParams({decisionId:data.links.decisionId}));
         a.target='_blank';a.rel='noopener';host.append(a);
       }
-      if(data.links?.orderId) {
+      const orderPath = orderLinkPath(data.links?.orderId);
+      if(orderPath) {
         const a=node('a','前往 ERP 核对订单 '+data.links.orderId+' ↗');
-        setServiceLink(a,'erp','/#orders');a.target='_blank';a.rel='noopener';host.append(a);
+        setServiceLink(a,'erp',orderPath);a.target='_blank';a.rel='noopener';host.append(a);
       }
       if(data.links?.langfuseTraceId) {
         try {
