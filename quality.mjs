@@ -1,5 +1,5 @@
 import {serviceUrl,setServiceLink,traceUrl} from './links.mjs';
-import {renderConclusion} from './conclusions.mjs';
+import {renderConclusion, evaluationTime} from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
 import {dashboardLocation} from './navigation.mjs';
 import {latestRefresh} from './refresh.mjs';
@@ -407,7 +407,7 @@ function renderRuns(payload, selected) {
   if(selected&&![...select.options].some(option=>option.value===selected)){const option=textNode('option',`报告 ${selected.slice(0,8)}`);option.value=selected;select.append(option);}
   select.value=selected;
   for(const run of (payload.items||[]).slice(0,6)) {
-    const button=textNode('button',`${statusPresentation(run.status).label} · ${runLabel(run)} · ${run.variant?.modelId||'固定规则'} · ${String(run.createdAt||'').replace('T',' ').slice(0,16)}`,'recent-run');
+    const button=textNode('button',`${statusPresentation(run.status).label} · ${runLabel(run)} · ${run.variant?.modelId||'固定规则'} · ${evaluationTime(run.createdAt)}`,'recent-run');
     button.onclick=()=>qualityReads.select(run.runId);recent?.append(button);
   }
 }

@@ -80,3 +80,21 @@ export function renderConclusion(host,report,comparison){
  if(report.analysis?.scenarios?.length)host.append(stability);
  host.append(node('p','规则检查、真实模型实验、人工意见分别呈现；此结论不替代提示词发布门禁。','diagnostic-note'));
 }
+
+const beijingClock = new Intl.DateTimeFormat('zh-CN', {
+  timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
+  hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23',
+});
+
+export function evaluationTime(value, precision = 'minute') {
+  if (typeof value !== 'string' || !value.trim()) return '—';
+  const raw = value.trim().replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T')
+    .replace(/\.(\d{3})\d+/, '.$1').replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  const instant = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : raw + 'Z');
+  if (!Number.isFinite(instant.getTime())) return '—';
+  const parts = Object.fromEntries(beijingClock.formatToParts(instant).map(p => [p.type, p.value]));
+  const {year, month, day, hour, minute, second} = parts;
+  if (precision === 'day') return month + '/' + day;
+  const time = year + '-' + month + '-' + day + ' ' + hour + ':' + minute;
+  return precision === 'second' ? time + ':' + second : time;
+}

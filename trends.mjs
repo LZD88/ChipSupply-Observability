@@ -1,11 +1,10 @@
+import {evaluationTime} from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
 import {latestRefresh} from './refresh.mjs';
 
 const byId = id => document.getElementById(id);
 const modes = {'rule-contract':'采购规则', 'workflow-safety':'审批模拟', 'prompt-candidate':'发布评测', experiment:'真实调用'};
 const metricNames = {pass:'样本通过率', latency:'样本耗时 P95', cost:'主执行估算费用'};
-const day = new Intl.DateTimeFormat('zh-CN', {month:'numeric',day:'numeric'});
-const timestamp = new Intl.DateTimeFormat('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const amount = new Intl.NumberFormat('zh-CN', {maximumSignificantDigits:6});
 
 function node(tag, text, className) {
@@ -55,11 +54,10 @@ function metricChart(points, metric, openRun) {
   line.setAttribute('aria-hidden','true');
   const coordinates=[];
   for(const [index,point] of points.entries()) {
-    const date=new Date(point.createdAt);
     const value=trendValue(point,metric);
     const button=node('button','','trend-point');
     button.type='button';
-    button.title=`${timestamp.format(date)} · ${point.passedCount}/${point.ratedCount ?? point.sampleCount} 通过${point.pendingCount ? ` · ${point.pendingCount} 待复核` : ''} · ${point.variant.promptVersion||point.variant.codeRevision?.slice(0,8)||'查看报告'}`;
+    button.title=`${evaluationTime(point.createdAt)} · ${point.passedCount}/${point.ratedCount ?? point.sampleCount} 通过${point.pendingCount ? ` · ${point.pendingCount} 待复核` : ''} · ${point.variant.promptVersion||point.variant.codeRevision?.slice(0,8)||'查看报告'}`;
     button.setAttribute('aria-label',button.title+' · '+formatMetric(point,metric)+' · 打开报告');
     button.onclick=()=>openRun(point.runId);
     const track=node('span','','trend-track');
@@ -70,7 +68,7 @@ function metricChart(points, metric, openRun) {
       marker.style.top=`${92-84*fraction}%`;
     }
     track.append(marker);
-    button.append(node('strong',formatMetric(point,metric)),track,node('small',day.format(date)));
+    button.append(node('strong',formatMetric(point,metric)),track,node('small',evaluationTime(point.createdAt, 'day')));
     plot.append(button);
   }
   if(coordinates.length>1){

@@ -1,5 +1,5 @@
 import { caseStatus, metricPresentation, statusPresentation } from './quality.mjs';
-import { pairedText, latencyText, scenarioProgress, retryReason } from './conclusions.mjs';
+import { pairedText, latencyText, scenarioProgress, retryReason, evaluationTime } from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
 
 const $ = id => document.getElementById(id);
@@ -424,8 +424,8 @@ export function runProgressLabel(report) {
   const status = report.waitingRetry ? '等待重试' : statusPresentation(report.status).label;
   const text = [status, `本轮已完成 ${progress.completed ?? report.cases?.length ?? 0} / ${progress.total ?? '—'} 个样本`];
   if (report.waitingRetry && report.retryNotBefore) {
-    const retryAt = new Date(report.retryNotBefore);
-    if (Number.isFinite(retryAt.getTime())) text.push(`最早重试时间 ${retryAt.toLocaleString()}`);
+    const retryAt = evaluationTime(report.retryNotBefore, 'second');
+    if (retryAt !== '—') text.push(`最早重试时间 ${retryAt}（北京时间）`);
   }
   if (report.previousAttempt) {
     const prior = report.previousAttempt;
@@ -571,8 +571,7 @@ export function createRetryPanel(host, {request = api, open = openRun, confirm =
         if (items.length) {
           history.append(node('b', '最近重跑'));
           for (const item of items) {
-            const date = new Date(item.createdAt && !/(Z|[+-]\d\d:\d\d)$/.test(item.createdAt) ? item.createdAt + 'Z' : item.createdAt);
-            const time = Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN', {hour12: false}) : '';
+            const time = evaluationTime(item.createdAt, 'second');
             history.append(retryLink(time + ' · ' + item.sampleCount + ' 条 · ' + statusPresentation(item.status).label, item.runId, open));
           }
         }
