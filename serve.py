@@ -96,7 +96,7 @@ def release_read_path(path):
     return bool(re.fullmatch(r"/api/prompt-releases/(?:state|versions|observations|history|capabilities|report|versions/[A-Za-z0-9_-]{1,64})", path))
 
 def diagnostic_read_path(path):
-    return path == "/api/diagnostics/costs" or bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
+    return path in {"/api/diagnostics/costs", "/api/diagnostics/slowdown", "/api/diagnostics/budgets"} or bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
 
 def feedback_evidence_path(path):
     return bool(re.fullmatch(r'/api/feedback/requests/[a-f0-9-]{36}/evidence',path))
@@ -288,7 +288,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         path = urlsplit(self.path).path
         allowed = ((self.command == "POST" and re.fullmatch(r"/api/evaluations/(?:tasks|experiments|failures|online-failures/capture|runs/[A-Za-z0-9-]{1,36}/(?:cancel|rerun|retry-failed)|failures/[A-Za-z0-9-]{1,36}/replay|feedback/[a-f0-9-]{36}/import)", path))
-                   or (self.command == "PUT" and (path == "/api/evaluations/baselines" or re.fullmatch(r"/api/evaluations/(?:failures/[A-Za-z0-9-]{1,36}/triage|runs/[A-Za-z0-9-]{1,36}/cases/[A-Za-z0-9_-]{1,64}/[0-9]{1,2}/review|feedback/[a-f0-9-]{36}/review|governance/[a-z0-9][a-z0-9_-]{1,63}/[0-9]{1,6})",path))))
+                   or (self.command == "PUT" and (path in {"/api/evaluations/baselines", "/api/diagnostics/budgets"} or re.fullmatch(r"/api/evaluations/(?:failures/[A-Za-z0-9-]{1,36}/triage|runs/[A-Za-z0-9-]{1,36}/cases/[A-Za-z0-9_-]{1,64}/[0-9]{1,2}/review|feedback/[a-f0-9-]{36}/review|governance/[a-z0-9][a-z0-9_-]{1,63}/[0-9]{1,6})",path))))
         if allowed:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
