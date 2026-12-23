@@ -125,6 +125,11 @@
       <div class="panel-head"><div><span class="panel-kicker">REQUEST EXPERIENCE</span><h2>每类问题，分别看响应</h2></div><span id="diagnostic-freshness" class="quality-hint">最近 5 分钟 · 应用全程耗时</span></div>
       <p class="diagnostic-note">包含安全检查；阶段可能重叠。下方旧版总览保留流式统计口径，不能直接混算。</p>
       <div id="route-diagnostics" class="diagnostic-routes"></div>
+      <section class="slowdown-card" aria-label="慢请求分析">
+        <h3>慢请求分析</h3>
+        <p class="diagnostic-note">按所选时间和账号范围对比前一等长时段，不按明细结果或模型筛选。P95 上升超过 20% 且至少增加 0.5 秒时分析原因。</p>
+        <div id="slowdown-evidence" aria-live="polite"></div>
+      </section>
       <p id="usage-coverage" class="diagnostic-note">模型用量等待采集；缺少用量或单价时费用为未知。</p>
       <div class="diagnostic-controls"><h3>最近处理记录</h3><select id="request-route-filter" aria-label="按处理方式筛选"><option value="">全部处理方式</option><option value="lightweight">简单问答与查询</option><option value="standard_quote">标准采购比价</option><option value="sandbox">复杂采购与沙箱</option><option value="direct">固定安全回复</option><option value="resume">继续审批流程</option><option value="unclassified">安全检查阶段</option></select><label><input id="diagnostic-all-users" type="checkbox">跨账号（需授权）</label><button id="diagnostic-refresh" type="button" class="wb-secondary">刷新记录</button></div>
       <div id="request-alert-context" class="request-alert-context" tabindex="-1" hidden><p id="request-alert-text"></p><button type="button" id="request-alert-clear" class="wb-secondary">退出告警筛选</button></div>

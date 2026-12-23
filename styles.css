@@ -457,3 +457,19 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
   .retry-row { grid-template-columns: 1fr 1.5fr; gap: 4px; }
   .retry-row span:first-child { grid-column: 1 / -1; }
 }
+
+.slowdown-card,.flame-chart {margin:16px 0 8px;padding:16px;border:1px solid #d6e3ed;border-radius:12px;background:#f7fafd;color:#1f3954}
+.slowdown-card h3,.slowdown-card p {margin:0 0 8px;line-height:1.6}
+#slowdown-evidence {font-size:14px;overflow-wrap:anywhere}
+#slowdown-evidence[data-state=slower] p:first-of-type {color:#92400e;font-weight:700}
+.flame-chart {padding:8px;overflow:auto;max-height:340px}
+.flame-lane {position:relative;height:32px;margin-top:3px}
+.flame-lane button,.flame-root {border:0;border-radius:4px;min-width:0;min-height:0;height:32px;color:#fff;background:#526b86;white-space:nowrap;font-weight:600}
+.flame-root {width:100%;background:#193452}
+.flame-lane button {position:absolute;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;text-align:left;text-indent:6px;padding:0;min-width:2px}
+.flame-lane [data-kind=model] {background:#285bb6}
+.flame-lane [data-kind=tool] {background:#087668}
+.flame-lane [data-kind=sandbox] {background:#ae490c}
+.flame-lane button:hover,.flame-lane button:focus-visible {outline:2px solid #162942;z-index:1}
+.flame-caption {font-size:14px;line-height:1.6;color:#34475e}
+.request-timeline summary {cursor:pointer;font-weight:650}

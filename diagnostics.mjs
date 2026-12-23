@@ -85,6 +85,7 @@ export function successLabel(value, completed) {
 }
 async function api(path,signal,resource='requests') {
   const response=await fetch('/api/diagnostics/'+resource+path,{credentials:'same-origin',cache:'no-store',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)});
+  if (response.status === 422 && resource === 'slowdown') throw new Error('对比时间应包含近七天内的两个等长时段。');
   if(!response.ok) throw new Error(response.status===401?'先登录采购助手，再返回此页刷新。':response.status===403?'当前账号未开通跨账号诊断权限。':response.status===404?'该版本尚未采集此记录，或记录已过期。':`诊断服务暂不可用（${response.status}）`);
   return response.json();
 }
@@ -96,6 +97,22 @@ export function orderLinkPath(id) {
   const value = String(id);
   if (!/^[1-9][0-9]{0,18}$/.test(value) || BigInt(value) > 9223372036854775807n) return null;
   return '/#orders?orderId=' + value;
+}
+
+export function slowdownText(data) {
+  const count = data.counts.join(' / ');
+  if (data.state === 'too_many') return ['请求超过 2,000 条，请缩短时间范围后分析。'];
+  if (data.state === 'insufficient') return ['本期 / 上期 '+count+' 条，每期至少需要 20 条已结束的请求。'];
+  const title = '全程 P95 从 '+seconds(data.previous)+' 到 '+seconds(data.current)+' · 两期样本 '+count;
+  if (data.state !== 'slower') return [title+' · 未发现明显变慢'];
+  const kinds = {route:'路径',tool:'工具',model:'模型',sandbox:'沙箱',preparation:'准备环境',classification:'识别请求'};
+  const rows = data.candidates.map(c => {
+    const name = c.kind==='route' ? routes[c.name] : c.name===c.kind ? '' : c.name;
+    return kinds[c.kind]+' '+(name || '')+' · '+seconds(c.previous)+' → '+seconds(c.current)+
+      ' · 增加 '+seconds(c.current-c.previous)+'（本期 '+c.count+' 条，上期 '+c.previousCount+' 条）';
+  });
+  return [title+' · 明显变慢', ...rows, rows.length ? '以上是同时变慢的环节，耗时可能重叠，建议点开慢请求查看火焰图。' :
+    '暂时没有可对比的阶段，每个环节在两期各需至少 5 条记录。'];
 }
 
 export function bootDiagnostics() {
@@ -113,6 +130,25 @@ export function bootDiagnostics() {
     clearAlert();$('request-filter-form').reset();$('request-route-filter').value='';quick='all';page=1;
   }
   function applyQuick(value){clearAlert();quick=value;page=1;$('request-outcome').value=value==='failure'?'failure':'';$('request-sort').value=value==='first_answer'?'first_answer':value==='slow'||value==='duration'?'slowest':'recent';load();document.querySelector('.request-filters').scrollIntoView({behavior:'smooth',block:'center'});}
+  const investigation = latestRefresh(async ({signal,current}) => {
+    const target = $('slowdown-evidence');
+    try {
+      const end = alertFilters?.end || ($('request-end').value ? diagnosticInstant($('request-end').value) : new Date().toISOString());
+      const start = alertFilters?.start || ($('request-start').value ? diagnosticInstant($('request-start').value)
+        : new Date(Date.parse(end) - windowMinutes()*60000).toISOString());
+      const params = new URLSearchParams({start,end,all_users:$('diagnostic-all-users').checked});
+      const evidence = await api('?'+params, signal, 'slowdown');
+      if (!current()) return;
+      const scope = params.get('all_users')==='true' ? '全部账号' : '我的请求';
+      target.replaceChildren(node('strong', scope+' · '+evaluationTime(start)+' 至 '+evaluationTime(end)+'（北京）'),
+        ...slowdownText(evidence).map(t => node('p', t)));
+      target.dataset.state = evidence.state;
+    } catch (e) {
+      if (!current()) return;
+      delete target.dataset.state;
+      target.replaceChildren(node('p',e.message || '慢请求分析暂不可用，请稍后重试。'));
+    }
+  });
   const metricRefresh=latestRefresh(async({signal,current})=>{
     if(document.hidden||$('live-view').hidden)return;
     try {
@@ -196,6 +232,20 @@ export function bootDiagnostics() {
       $('diagnostic-page').textContent=`第 ${page} 页`;$('diagnostic-prev').disabled=page===1;$('diagnostic-next').disabled=page*20>=data.total;
     } catch(error) {if(ticket===sequence&&error.name!=='AbortError'){$('request-diagnostic-list').replaceChildren();$('diagnostic-status').textContent=error.message;}}
   }
+  const refreshAnalysis = () => {
+    delete $('slowdown-evidence').dataset.state;
+    $('slowdown-evidence').textContent = '正在对比前一时段…';
+    return investigation.run();
+  };
+  $('diagnostic-all-users').addEventListener('change', refreshAnalysis);
+  for (const id of ['diagnostic-refresh','request-filter-reset','request-alert-clear'])
+    $(id).addEventListener('click', () => queueMicrotask(refreshAnalysis));
+  $('request-filter-form').addEventListener('submit',refreshAnalysis);
+  $('diagnostic-window').addEventListener('change', () => queueMicrotask(refreshAnalysis));
+  refreshCoordinator.add('slowdown', ({signal}) => {
+    signal.addEventListener('abort',()=>investigation.cancel(),{once:true});
+    return investigation.run();
+  }, liveDiagnosticsVisible, 60000);
   $('diagnostic-refresh').onclick=()=>{load();metrics();};
   document.querySelectorAll('[data-request-quick]').forEach(button=>button.onclick=()=>{document.querySelectorAll('[data-request-quick]').forEach(x=>x.classList.toggle('active',x===button));applyQuick(button.dataset.requestQuick);});
   $('request-filter-form').onsubmit=e=>{e.preventDefault();page=1;load();metrics();};
@@ -220,7 +270,7 @@ export function bootDiagnostics() {
     $('request-alert-text').textContent=`${event.detail.label} · ${evaluationTime(filters.start,'second')} 至 ${evaluationTime(filters.end,'second')+' 北京时间'} · ${description}`;
     document.querySelectorAll('[data-request-quick]').forEach(button=>button.classList.remove('active'));
     ++detailSequence;$('diagnostic-detail').hidden=true;
-    load();metrics();$('request-alert-context').scrollIntoView({behavior:'smooth',block:'start'});
+    load();metrics();refreshAnalysis();$('request-alert-context').scrollIntoView({behavior:'smooth',block:'start'});
     $('request-alert-context').focus({preventScroll:true});
   });
   window.addEventListener('cost-request-selected', event => {
