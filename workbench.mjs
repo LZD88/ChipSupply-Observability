@@ -142,11 +142,18 @@ export function comparisonRows(a, b) {
   const find = (r, name) => (r.metrics || []).find(m => m.name === name);
   const pass = r => {
     const cases = r.cases || [];
-    const rated = cases.filter(c => caseStatus(c) !== 'PENDING_REVIEW');
-    const pending = r.pendingCount ?? (cases.length - rated.length);
-    const rate = cases.length ? (rated.length ? rated.filter(c => caseStatus(c) === 'PASSED').length / rated.length : null) : r.quality;
-    const label = rate == null ? '尚无结果' : `${(rate * 100).toFixed(1)}%`;
-    return pending ? `${label} · ${pending} 待复核` : label;
+    const valid = cases.filter(c => ['PASSED','FAILED'].includes(c.status) &&
+      !['budget_exceeded','timeout','dependency_failure'].includes(c.result?.reason));
+    const rated = valid.filter(c => caseStatus(c) !== 'PENDING_REVIEW');
+    const summary = r.analysis ?? r;
+    const pending = summary.pendingCount ?? valid.length - rated.length;
+    const errors = summary.executionErrorCount ?? cases.length - valid.length;
+    const sample = summary.ratedCount ?? rated.length;
+    const passed = summary.scenarios?.reduce((n, row) => n + row.passedCount, 0)
+      ?? rated.filter(c => caseStatus(c) === 'PASSED').length;
+    const rate = cases.length ? (sample ? passed/sample : null) : r.quality;
+    const label = rate == null ? '暂无判定' : (rate*100).toFixed(1)+'%';
+    return label + (pending ? ' · '+pending+' 待复核' : '') + (errors ? ' · '+errors+' 执行异常' : '');
   };
   const value = (r, name) => find(r, name)?.value;
   const metric = (r, name) => find(r, name) ? metricPresentation(find(r, name)).value : '未记录';

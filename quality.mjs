@@ -96,7 +96,8 @@ export function regressionItems(comparisonPayload) {
     const rated = summary.ratedCount ?? summary.sampleCount;
     const rate = (rated && summary.passRate != null
       ? `${(summary.passRate * 100).toFixed(1)}%（${summary.passedCount}/${rated}）` : '暂无判定')
-      + (summary.pendingCount ? ` · ${summary.pendingCount} 待复核` : '');
+      + (summary.pendingCount ? ' · '+summary.pendingCount+' 待复核' : '')
+      + (summary.executionErrorCount ? ' · '+summary.executionErrorCount+' 执行异常' : '');
     const variation = summary.hasVariation == null ? '样本不足以判断波动'
       : summary.hasVariation ? '重复结果有差异' : '已观察结果一致';
     return `${rate} · ${variation}`;

@@ -1,4 +1,4 @@
-import {evaluationTime} from './conclusions.mjs';
+import {evaluationTime, scenarioProgress} from './conclusions.mjs';
 import {readFetch} from './read-fetch.mjs';
 import {latestRefresh} from './refresh.mjs';
 
@@ -57,7 +57,7 @@ function metricChart(points, metric, openRun) {
     const value=trendValue(point,metric);
     const button=node('button','','trend-point');
     button.type='button';
-    button.title=`${evaluationTime(point.createdAt)} · ${point.passedCount}/${point.ratedCount ?? point.sampleCount} 通过${point.pendingCount ? ` · ${point.pendingCount} 待复核` : ''} · ${point.variant.promptVersion||point.variant.codeRevision?.slice(0,8)||'查看报告'}`;
+    button.title=`${evaluationTime(point.createdAt)} · ${scenarioProgress(point)} · ${point.variant.promptVersion||String(point.variant.codeRevision ?? '').slice(0,8)||'查看报告'}`;
     button.setAttribute('aria-label',button.title+' · '+formatMetric(point,metric)+' · 打开报告');
     button.onclick=()=>openRun(point.runId);
     const track=node('span','','trend-track');

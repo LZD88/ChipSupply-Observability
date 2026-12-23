@@ -59,7 +59,8 @@ function renderAttribution(host, analysis) {
 export function scenarioProgress(s) {
  const rated = s.ratedCount ?? s.sampleCount;
  const verdict = rated ? `${s.passedCount}/${rated} 通过` : '暂无判定';
- return s.pendingCount ? `${verdict} · ${s.pendingCount} 待复核` : verdict;
+ return verdict + (s.pendingCount ? ' · '+s.pendingCount+' 待复核' : '')
+   + (s.executionErrorCount ? ' · '+s.executionErrorCount+' 执行异常' : '');
 }
 
 export function renderConclusion(host,report,comparison){
