@@ -94,6 +94,23 @@
       <div id="request-overview" class="request-overview"></div>
       <div class="investigation-actions"><button data-request-quick="all">全部请求</button><button data-request-quick="failure">处理失败</button><button data-request-quick="slow">超过目标耗时</button><button data-request-quick="tool">工具报错</button><label>耗时目标 <input id="request-slow-target" type="number" min="0.1" max="86400" step="0.1" value="10"> 秒</label></div>
     </section>
+    <section class="panel daily-budget" aria-labelledby="budget-heading">
+      <div class="panel-head">
+        <div><h3 id="budget-heading">我的每日预算</h3><p id="budget-day" class="diagnostic-note"></p></div>
+        <button type="button" class="wb-secondary" id="budget-toggle" aria-controls="budget-form" aria-expanded="false">设置预算</button>
+      </div>
+      <form id="budget-form" hidden>
+        <label>统计范围<select id="budget-scope"><option value="user">我的全部请求</option><option value="model">指定模型</option><option value="task">指定任务</option></select></label>
+        <label id="budget-model-field" hidden>模型名称<input id="budget-model" maxlength="150" placeholder="deepseek-flash" list="budget-models"><datalist id="budget-models"><option value="deepseek-flash"></option><option value="deepseek-chat"></option></datalist></label>
+        <label id="budget-task-field" hidden>任务类型<select id="budget-task"></select></label>
+        <label>计量单位<select id="budget-unit"><option value="tokens">Token</option><option value="CNY">人民币</option><option value="USD">美元</option></select></label>
+        <label>每日上限<input id="budget-limit" type="number" min="1" step="1" required placeholder="例如 100000"></label>
+        <button type="submit" class="wb-secondary">保存预算</button>
+      </form>
+      <p id="budget-notice" role="status"></p>
+      <div id="budget-list"></div>
+      <p class="diagnostic-note">按北京时间零点重置，只统计当前账号已留存的调用，不同币种分开计算。达到 80% 预警，100% 提醒超额，不会中断请求。</p>
+    </section>
     <section class="panel cost-analysis" aria-labelledby="cost-title">
       <div class="panel-head">
         <div><h2 id="cost-title">Agent 成本分析</h2><p id="cost-period" class="diagnostic-note"></p></div>

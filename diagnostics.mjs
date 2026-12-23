@@ -502,4 +502,122 @@ function bootCosts(){
     return latest.run();
   },liveDiagnosticsVisible,60000);
 }
-if(typeof document!=='undefined'){bootCosts();bootDiagnostics();}
+const budgetLabels = {normal:'正常',warning:'接近上限',exceeded:'已达上限',unknown:'数据不全'};
+const budgetTarget = r => r.dimension === 'user' ? '全部请求' : r.dimension === 'task' ?
+  (tasks[r.target] || r.target) : r.target;
+
+export function budgetNotices(data, seen) {
+  const notices = [];
+  for (const rule of data.rules) {
+    if (!['warning','exceeded'].includes(rule.state)) continue;
+    const key = JSON.stringify([data.owner,data.day,rule.dimension,rule.target,rule.unit,rule.limit,rule.state]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    notices.push(budgetTarget(rule)+' · '+rule.unit+' '+budgetLabels[rule.state]);
+  }
+  return notices;
+}
+
+function bootBudgets() {
+  const $ = id => document.getElementById(id);
+  const form = $('budget-form'), scope = $('budget-scope'), list = $('budget-list');
+  const unit = $('budget-unit'), limit = $('budget-limit'), notice = $('budget-notice');
+  const seen = new Set();
+  let saving = false;
+  function configure() {
+    $('budget-model-field').hidden = scope.value !== 'model';
+    $('budget-model').required = scope.value === 'model';
+    $('budget-task-field').hidden = scope.value !== 'task';
+    limit.min = limit.step = unit.value === 'tokens' ? '1' : '0.00000001';
+  }
+  function toggle(open, editing=false) {
+    for (const field of [scope,unit,$('budget-model'),$('budget-task')]) field.disabled = editing;
+    if (open && !editing) {
+      form.reset();
+      configure();
+    }
+    form.querySelector('[type=submit]').textContent = editing ? '更新上限' : '保存预算';
+    form.hidden = !open;
+    $('budget-toggle').setAttribute('aria-expanded',String(open));
+    $('budget-toggle').textContent = open ? '收起设置' : '设置预算';
+  }
+  for (const [value,label] of Object.entries(tasks)) $('budget-task').add(new Option(label,value));
+  scope.onchange = unit.onchange = configure;
+  $('budget-toggle').onclick = () => toggle(form.hidden);
+  function render(data) {
+    $('budget-day').textContent = data.day+' · '+data.owner+' · 每分钟更新';
+    const alerts = budgetNotices(data, seen);
+    if (alerts.length) notice.textContent = alerts.join('，');
+    else if (!saving) notice.textContent = '';
+    list.replaceChildren();
+    if (!data.rules.length) list.append(node('p','尚未设置预算，可按账号、模型或任务添加上限。'));
+    for (const rule of data.rules) {
+      const row = node('article');
+      row.dataset.state = rule.state;
+      const progress = document.createElement('progress');
+      progress.max = rule.limit;
+      progress.value = Math.min(rule.limit,rule.used);
+      progress.setAttribute('aria-label',budgetTarget(rule)+' 预算进度');
+      const value = rule.incomplete ? (rule.used ? '至少 '+rule.used : '未完整计量') : String(rule.used);
+      const badge = node('strong',budgetLabels[rule.state]+(rule.incomplete && rule.state !== 'unknown' ? ' · 计量不全':''));
+      const edit = node('button','修改','wb-secondary'), remove = node('button','删除','wb-secondary');
+      edit.type = remove.type = 'button';
+      edit.onclick = () => {
+        scope.value=rule.dimension; unit.value=rule.unit; limit.value=rule.limit;
+        if(rule.dimension==='model') $('budget-model').value=rule.target;
+        if(rule.dimension==='task') $('budget-task').value=rule.target;
+        configure(); toggle(true,true); limit.focus();
+      };
+      remove.onclick = () => {
+        if (window.confirm('取消这条每日预算提醒？')) save(rule,null);
+      };
+      row.append(node('b',budgetTarget(rule)),node('span',value+' / '+rule.limit+' '+rule.unit),
+        progress,badge,edit,remove);
+      list.append(row);
+    }
+  }
+  const latest = latestRefresh(async ({signal,current}) => {
+    if (saving) return;
+    try {
+      const data = await api('',signal,'budgets');
+      if (current()) render(data);
+    } catch (error) {
+      if (current()) { list.replaceChildren(); $('budget-day').textContent=''; toggle(false); notice.textContent=error.message; }
+    }
+  });
+  async function save(rule, next) {
+    if (saving) return;
+    saving = true;
+    $('budget-toggle').disabled = true;
+    form.inert = list.inert = true;
+    latest.cancel();
+    const {dimension,target,unit} = rule;
+    notice.textContent = '正在保存…';
+    try {
+      const response = await fetch('/api/diagnostics/budgets',{method:'PUT',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-Requested-With':'DeepAgent'},
+        signal:AbortSignal.timeout(15000),body:JSON.stringify({dimension,target,unit,limit:next})});
+      if (!response.ok) throw new Error(response.status===422 ? '请检查名称、计量单位和上限。':'保存失败，请刷新并检查登录状态。');
+      render(await response.json());
+      notice.textContent = next===null ? '已删除提醒' : '预算已保存';
+      toggle(false);
+    } catch(error) { notice.textContent = error.message; }
+    finally {
+      saving = false;
+      $('budget-toggle').disabled = false;
+      form.inert = list.inert = false;
+    }
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    const target = scope.value==='model' ? $('budget-model').value.trim() :
+      scope.value==='task' ? $('budget-task').value : '';
+    save({dimension:scope.value,target,unit:unit.value},limit.value);
+  };
+  $('cost-refresh').addEventListener('click',()=>latest.run());
+  refreshCoordinator.add('budgets',({signal})=>{
+    signal.addEventListener('abort',()=>latest.cancel(),{once:true});
+    return latest.run();
+  },liveDiagnosticsVisible,60000);
+}
+if(typeof document!=='undefined'){bootCosts();bootBudgets();bootDiagnostics();}

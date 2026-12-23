@@ -473,3 +473,25 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
 .flame-lane button:hover,.flame-lane button:focus-visible {outline:2px solid #162942;z-index:1}
 .flame-caption {font-size:14px;line-height:1.6;color:#34475e}
 .request-timeline summary {cursor:pointer;font-weight:650}
+
+.daily-budget {margin:14px 0;padding:16px;border:1px solid #d4e2eb;border-radius:12px;background:#f8fbfd;color:#20384e}
+.daily-budget h3,.daily-budget p {margin:4px 0;line-height:1.6}
+#budget-form:not([hidden]),#budget-list article {display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:12px 0}
+#budget-form label:not([hidden]) {display:grid;gap:5px;min-width:0;font-size:14px}
+#budget-form input,#budget-form select {padding:9px;border:1px solid #b9cbd9;border-radius:7px;background:white;color:#18334b;max-width:100%}
+#budget-list article {align-items:center;padding:12px;background:white;border:1px solid #dce7ee;border-radius:9px;overflow-wrap:anywhere}
+#budget-list b {min-width:110px}
+#budget-list progress {flex:1 1 120px;max-width:100%;accent-color:#107b65}
+#budget-list [data-state=warning] {color:#854d0e;background:#fffbeb}
+#budget-list [data-state=warning] progress {accent-color:#b45309}
+#budget-list [data-state=exceeded] {color:#992727;background:#fff3f2}
+#budget-list [data-state=exceeded] progress {accent-color:#bf3838}
+#budget-notice {color:#934a0a;font-weight:600}
+@media(max-width:860px){
+ #budget-list article {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ #budget-list b {min-width:0}
+ #budget-list article>span {text-align:right}
+ #budget-list article>progress {width:100%;align-self:center}
+ #budget-list article>strong {text-align:right}
+ #budget-form:not([hidden]) label:not([hidden]) {width:100%}
+}
