@@ -89,6 +89,72 @@ export function failureGroups(segment) {
   ].filter(group => group.items?.length);
 }
 
+// A segment already has the same suite, environment and set of scenario/repetition keys.
+export function rankVersions(points) {
+  const latest = new Map();
+  let priceGroup = 0;
+  for (const point of points) {
+    if (!point.costConnects) priceGroup++;
+    const v = point.variant || {};
+    const key = JSON.stringify([v.modelId, v.promptVersion, v.skillVariant, v.codeRevision]);
+    const prior = latest.get(key)?.point;
+    if (prior && Date.parse(point.createdAt) < Date.parse(prior.createdAt)) continue;
+    latest.set(key, {point, priceGroup});
+  }
+  const ready = [], excluded = [];
+  for (const item of latest.values()) {
+    const p = item.point;
+    const count = p.ratedCount ?? p.sampleCount;
+    if (!p.sampleCount || count !== p.sampleCount || p.pendingCount || p.executionErrorCount ||
+        !Number.isFinite(p.passedCount) || !Number.isFinite(p.p95Ms) ||
+        !(p.variant?.modelId || p.variant?.promptVersion || p.variant?.codeRevision)) {
+      excluded.push(p);
+    } else ready.push(item);
+  }
+  const comparableCost = ready.length > 1 && ready.every(({point,priceGroup}) =>
+    Number.isFinite(point.cost?.value) && point.cost?.currency &&
+    priceGroup === ready[0].priceGroup && point.cost.currency === ready[0].point.cost.currency);
+  const compare = (a,b) => trendValue(b,'pass') - trendValue(a,'pass') || a.p95Ms - b.p95Ms ||
+    (comparableCost ? a.cost.value - b.cost.value : 0);
+  const sorted = ready.map(r=>r.point).sort(compare);
+  let rank = 0;
+  const rows = sorted.map((point,i) => {
+    if (!i || compare(sorted[i-1],point)) rank = i+1;
+    return {rank,point};
+  });
+  return {rows,excluded,comparableCost};
+}
+
+function versionBoard(points, openRun) {
+  const {rows,excluded,comparableCost} = rankVersions(points);
+  const board = node('section','','version-board');
+  board.append(node('h4','版本排行榜'));
+  const note = rows.length < 2 ? '当前可比版本不足两个，暂不评出优胜版本。' :
+    '先比通过率，再比 P95 耗时。' + (comparableCost ? '两项相同时，估算费用低的排在前面。' :
+      '费用不全或计价口径不同，不参与排名。');
+  board.append(node('p',note+' 每个版本取最近一次运行，可点击查看报告。','diagnostic-note'));
+  function entry(point, rank) {
+    const b = node('button','','version-row');
+    b.type = 'button';
+    const v = point.variant || {};
+    const name = [v.modelId,v.promptVersion && '提示词 '+v.promptVersion,
+      v.skillVariant,String(v.codeRevision ?? '').slice(0,8)].filter(Boolean).join(' · ') || '未记录版本';
+    const info = node('span',name);
+    info.append(node('small',evaluationTime(point.createdAt)+' · '+scenarioProgress(point)));
+    b.append(node('b',rank && rows.length > 1 ? String(rank) : '—'),info,
+      node('span',rank ? '通过率 '+formatMetric(point,'pass') : '暂不排名'),
+      node('span','P95 '+formatMetric(point,'latency')),node('span',formatMetric(point,'cost')));
+    b.onclick = () => openRun(point.runId);
+    board.append(b);
+  }
+  for (const {point,rank} of rows) entry(point,rank);
+  if (excluded.length) {
+    board.append(node('p','下列版本有异常、待复核样本或缺少关键数据，暂不排名。','diagnostic-note'));
+    for (const point of excluded) entry(point,null);
+  }
+  return board;
+}
+
 function render(data, metric, openRun) {
   const host=byId('trend-series');
   host.replaceChildren();
@@ -99,6 +165,7 @@ function render(data, metric, openRun) {
     group.append(node('h3',first.suiteTitle));
     group.append(node('p',`套件 v${first.suiteVersion} · ${modes[first.executionMode]||first.executionMode} · ${segment.points.length} 次运行`,'diagnostic-note'));
     if(segment.breakReasons.length)group.append(node('p',segment.breakReasons.join('、')+'，从这里单独展示。','trend-boundary'));
+    group.append(versionBoard(segment.points,openRun));
     const scales=trendScales(segment.points,metric);
     for(const [index,points] of scales.entries()) {
       if(index>0)group.append(node('p',metric==='cost'?'费用覆盖或计价口径变化':'样本耗时覆盖变化','trend-boundary'));

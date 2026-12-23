@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {rankVersions} from '../trends.mjs';
+
+function point(modelId, passedCount, p95Ms, value, overrides={}) {
+  return {variant:{modelId,promptVersion:'v1'},sampleCount:10,ratedCount:10,passedCount,p95Ms,
+    cost:{value,currency:'CNY'},costConnects:true,...overrides};
+}
+
+test('latest version ranks by quality, then latency and only comparable cost',()=>{
+  const a=point('a',10,400,3), b=point('b',9,200,1), c=point('c',10,400,2), d=point('d',10,500,1);
+  const data=rankVersions([point('b',10,1,0),a,b,c,d]);
+  assert.deepEqual(data.rows.map(r=>r.point),[c,a,d,b]);
+  assert.ok(data.comparableCost);
+  const changed=rankVersions([a,{...c,costConnects:false}]);
+  assert.deepEqual(changed.rows.map(r=>r.rank),[1,1]);
+});
+test('missing prices never mean free and incomplete versions remain visible outside ranking',()=>{
+  const bad=point('bad',1,20,1,{ratedCount:1,executionErrorCount:9});
+  const unknown=point('unknown',10,200,1,{cost:null});
+  const data=rankVersions([bad,unknown,point('ok',10,200,1),point('none',10,null,1)]);
+  assert.equal(data.excluded.length,2);
+  assert.deepEqual(data.rows.map(r=>r.rank),[1,1]);
+  assert.equal(data.comparableCost,false);
+});
+
+test('late older evidence cannot replace the latest pending version',()=>{
+  const old = point('a',10,100,0,{createdAt:'2026-12-01T10:00:00Z'});
+  const recent = {...old,createdAt:'2026-12-02T10:00:00Z',pendingCount:1,ratedCount:9};
+  const result = rankVersions([recent,old]);
+  assert.deepEqual(result.excluded,[recent]);
+  assert.equal(result.rows.length,0);
+});
