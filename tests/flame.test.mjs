@@ -17,3 +17,9 @@ test('only a slowdown with supported candidates produces component observations'
   assert.ok(slowdownText(data).some(t=>t.includes('example')));
   assert.equal(slowdownText({...data,state:'insufficient'}).length,1);
 });
+
+test('rising share and unchanged route latency are both visible', () => {
+  const data = {state:'slower',counts:[200,200],current:10,previous:1,candidates:[],
+    routeShifts:[{route:'sandbox',previousShare:.05,share:.1,previous:10,current:10}]};
+  assert.ok(slowdownText(data).some(line => line.includes('5.0%') && line.includes('10.0%')));
+});

@@ -85,7 +85,7 @@ export function successLabel(value, completed) {
 }
 async function api(path,signal,resource='requests') {
   const response=await fetch('/api/diagnostics/'+resource+path,{credentials:'same-origin',cache:'no-store',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)});
-  if (response.status === 422 && resource === 'slowdown') throw new Error('对比时间应包含近七天内的两个等长时段。');
+  if (response.status === 422 && resource === 'slowdown') throw new Error('请选择最近七天内的时段。');
   if(!response.ok) throw new Error(response.status===401?'先登录采购助手，再返回此页刷新。':response.status===403?'当前账号未开通跨账号诊断权限。':response.status===404?'该版本尚未采集此记录，或记录已过期。':`诊断服务暂不可用（${response.status}）`);
   return response.json();
 }
@@ -101,7 +101,12 @@ export function orderLinkPath(id) {
 
 export function slowdownText(data) {
   const count = data.counts.join(' / ');
+  if (data.state === 'detail_missing') return ['部分明细已清理，请选择至少一分钟的时段查看历史汇总。'];
   if (data.state === 'too_many') return ['请求超过 2,000 条，请缩短时间范围后分析。'];
+  if (data.aggregation === 'minute' && data.state === 'insufficient') {
+    const value = !Number.isFinite(data.current) ? '暂无记录' : 'P95 '+seconds(data.current);
+    return ['本期 '+data.counts[0]+' 条 · '+value, '上期 '+data.counts[1]+' 条 · 每期至少需要 20 条。历史汇总从启用时开始，记录不足时暂不比较。'];
+  }
   if (data.state === 'insufficient') return ['本期 / 上期 '+count+' 条，每期至少需要 20 条已结束的请求。'];
   const title = '全程 P95 从 '+seconds(data.previous)+' 到 '+seconds(data.current)+' · 两期样本 '+count;
   if (data.state !== 'slower') return [title+' · 未发现明显变慢'];
@@ -111,8 +116,20 @@ export function slowdownText(data) {
     return kinds[c.kind]+' '+(name || '')+' · '+seconds(c.previous)+' → '+seconds(c.current)+
       ' · 增加 '+seconds(c.current-c.previous)+'（本期 '+c.count+' 条，上期 '+c.previousCount+' 条）';
   });
-  return [title+' · 明显变慢', ...rows, rows.length ? '以上是同时变慢的环节，耗时可能重叠，建议点开慢请求查看火焰图。' :
-    '暂时没有可对比的阶段，每个环节在两期各需至少 5 条记录。'];
+  const shifts = (data.routeShifts || []).map(change => {
+    const share = ratio => (ratio*100).toFixed(1)+'%';
+    const latency = !Number.isFinite(change.previous) ? '上期样本不足，无法判断这条路径是否变慢' :
+      '路径 P95 '+seconds(change.previous)+' → '+seconds(change.current);
+    return (routes[change.route] || change.route)+'占比 '+share(change.previousShare)+' → '+
+      share(change.share)+' · '+latency;
+  });
+  const text = [title+' · 明显变慢'];
+  if (shifts.length) text.push('较慢路径的请求占比上升', ...shifts);
+  if (rows.length) text.push('同期耗时增加', ...rows);
+  if (!rows.length && !shifts.length) text.push('现有样本不足以解释变化。');
+  if (data.aggregation === 'minute') text.push('历史汇总仅含路径，查看模型和工具耗时请缩短时段。');
+  else if (rows.length || shifts.length) text.push('这些变化可能同时发生。可打开慢请求的火焰图核对具体耗时。');
+  return text;
 }
 
 export function diagnosticWindow({start, end, minutes, alert}, now = Date.now()) {
@@ -149,7 +166,8 @@ export function bootDiagnostics() {
       const evidence = await api('?'+params, signal, 'slowdown');
       if (!current()) return;
       const scope = params.get('all_users')==='true' ? '全部账号' : '我的请求';
-      target.replaceChildren(node('strong', scope+' · '+evaluationTime(start)+' 至 '+evaluationTime(end)+'（北京）'),
+      target.replaceChildren(node('strong', scope+' · '+evaluationTime(evidence.start || start)+' 至 '+evaluationTime(evidence.end || end)+'（北京）'+
+          (evidence.aggregation === 'minute' ? ' · 按完整分钟汇总，历史覆盖可能不全' : '')),
         ...slowdownText(evidence).map(t => node('p', t)));
       target.dataset.state = evidence.state;
     } catch (e) {
