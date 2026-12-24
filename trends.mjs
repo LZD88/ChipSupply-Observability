@@ -90,13 +90,32 @@ export function failureGroups(segment) {
 }
 
 // A segment already has the same suite, environment and set of scenario/repetition keys.
+function versionKey(point) {
+  const v = point.variant || {};
+  return JSON.stringify([v.modelId, v.promptVersion, v.skillVariant, v.codeRevision]);
+}
+
+function eligible(point) {
+  const count = point.ratedCount ?? point.sampleCount;
+  return Number.isInteger(count) && count >= 5 && count === point.sampleCount &&
+    point.sufficient !== false && !point.pendingCount && !point.executionErrorCount &&
+    Number.isInteger(point.passedCount) && point.passedCount >= 0 && point.passedCount <= count &&
+    Number.isFinite(point.p95Ms) && (point.variant?.modelId || point.variant?.promptVersion || point.variant?.codeRevision);
+}
+
+export function runSpread(points, point) {
+  const matching = points.filter(p => versionKey(p) === versionKey(point));
+  const rates = matching.filter(eligible).map(p => trendValue(p, 'pass'));
+  return {total:matching.length, runs:rates.length,
+    min:rates.length ? Math.min(...rates) : null, max:rates.length ? Math.max(...rates) : null};
+}
+
 export function rankVersions(points) {
   const latest = new Map();
   let priceGroup = 0;
   for (const point of points) {
     if (!point.costConnects) priceGroup++;
-    const v = point.variant || {};
-    const key = JSON.stringify([v.modelId, v.promptVersion, v.skillVariant, v.codeRevision]);
+    const key = versionKey(point);
     const prior = latest.get(key)?.point;
     if (prior && Date.parse(point.createdAt) < Date.parse(prior.createdAt)) continue;
     latest.set(key, {point, priceGroup});
@@ -104,10 +123,7 @@ export function rankVersions(points) {
   const ready = [], excluded = [];
   for (const item of latest.values()) {
     const p = item.point;
-    const count = p.ratedCount ?? p.sampleCount;
-    if (!p.sampleCount || count !== p.sampleCount || p.pendingCount || p.executionErrorCount ||
-        !Number.isFinite(p.passedCount) || !Number.isFinite(p.p95Ms) ||
-        !(p.variant?.modelId || p.variant?.promptVersion || p.variant?.codeRevision)) {
+    if (!eligible(p)) {
       excluded.push(p);
     } else ready.push(item);
   }
@@ -132,7 +148,9 @@ function versionBoard(points, openRun) {
   const note = rows.length < 2 ? '当前可比版本不足两个，暂不评出优胜版本。' :
     '先比通过率，再比 P95 耗时。' + (comparableCost ? '两项相同时，估算费用低的排在前面。' :
       '费用不全或计价口径不同，不参与排名。');
-  board.append(node('p',note+' 每个版本取最近一次运行，可点击查看报告。','diagnostic-note'));
+  board.append(node('p',note+' 每版取最近一次，至少 5 条有效样本才排名。点选版本查看报告。','diagnostic-note'));
+  board.append(node('p','95% 置信区间按本次有效回答估算。重复评测可能相关，名次和区间不能证明线上提升。','diagnostic-note'));
+  const pct = value => (value*100).toFixed(1)+'%';
   function entry(point, rank) {
     const b = node('button','','version-row');
     b.type = 'button';
@@ -141,15 +159,26 @@ function versionBoard(points, openRun) {
       v.skillVariant,String(v.codeRevision ?? '').slice(0,8)].filter(Boolean).join(' · ') || '未记录版本';
     const info = node('span',name);
     info.append(node('small',evaluationTime(point.createdAt)+' · '+scenarioProgress(point)));
+    const count = point.ratedCount ?? point.sampleCount;
+    const interval = point.interval;
+    if (Number.isFinite(interval?.low) && Number.isFinite(interval?.high)) {
+      info.append(node('small','95% 置信区间 '+pct(interval.low)+' – '+pct(interval.high)));
+    }
+    if (count < 5) info.append(node('small','有效回答 '+count+' 条，样本不足'));
+    const spread = runSpread(points, point);
+    if (spread.runs > 1) {
+      info.append(node('small',spread.runs+' / '+spread.total+' 次可比运行 · 通过率范围 '+
+        pct(spread.min)+' – '+pct(spread.max)+' · 波动 '+((spread.max-spread.min)*100).toFixed(1)+' 个百分点'));
+    } else info.append(node('small','可比运行不足两次，暂不能判断稳定性'));
     b.append(node('b',rank && rows.length > 1 ? String(rank) : '—'),info,
-      node('span',rank ? '通过率 '+formatMetric(point,'pass') : '暂不排名'),
+      node('span',rank ? '通过率 '+formatMetric(point,'pass') : '暂不排名 · '+formatMetric(point,'pass')),
       node('span','P95 '+formatMetric(point,'latency')),node('span',formatMetric(point,'cost')));
     b.onclick = () => openRun(point.runId);
     board.append(b);
   }
   for (const {point,rank} of rows) entry(point,rank);
   if (excluded.length) {
-    board.append(node('p','下列版本有异常、待复核样本或缺少关键数据，暂不排名。','diagnostic-note'));
+    board.append(node('p','下列版本样本不足、存在异常或待复核，或缺少关键数据，暂不排名。','diagnostic-note'));
     for (const point of excluded) entry(point,null);
   }
   return board;

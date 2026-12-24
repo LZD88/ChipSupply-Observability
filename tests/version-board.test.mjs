@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rankVersions} from '../trends.mjs';
+import {rankVersions,runSpread} from '../trends.mjs';
 
 function point(modelId, passedCount, p95Ms, value, overrides={}) {
   return {variant:{modelId,promptVersion:'v1'},sampleCount:10,ratedCount:10,passedCount,p95Ms,
@@ -30,4 +30,19 @@ test('late older evidence cannot replace the latest pending version',()=>{
   const result = rankVersions([recent,old]);
   assert.deepEqual(result.excluded,[recent]);
   assert.equal(result.rows.length,0);
+});
+
+test('a one millisecond difference on one sample never decides the winner', () => {
+  const one = {sampleCount:1,ratedCount:1};
+  const points = [point('a',1,100,1,one), point('b',1,101,1,one)];
+  const result = rankVersions(points);
+  assert.deepEqual(result.excluded, points);
+  assert.equal(result.rows.length,0);
+});
+
+test('spread measures only eligible runs of the same version', () => {
+  const current = point('a',9,101,1);
+  const points = [point('a',6,99,1),point('a',1,10,1,{executionErrorCount:9}),
+    point('b',1,200,1),current];
+  assert.deepEqual(runSpread(points,current),{total:3,runs:2,min:.6,max:.9});
 });
