@@ -115,11 +115,22 @@ export function slowdownText(data) {
     '暂时没有可对比的阶段，每个环节在两期各需至少 5 条记录。'];
 }
 
+export function diagnosticWindow({start, end, minutes, alert}, now = Date.now()) {
+  const right = alert?.end || (end ? diagnosticInstant(end) : new Date(Math.floor(now/1000)*1000).toISOString());
+  const left = alert?.start || (start ? diagnosticInstant(start)
+    : new Date(Date.parse(right)-Number(minutes)*60000).toISOString());
+  const span = (Date.parse(right)-Date.parse(left))/60000;
+  if (!Number.isFinite(span) || span <= 0) throw new RangeError('开始时间必须早于结束时间');
+  if (span > 10080) throw new RangeError('请选择不超过七天的时段');
+  return {start:left, end:right, minutes:span, time:Date.parse(right)/1000};
+}
+
 export function bootDiagnostics() {
   const $=id=>document.getElementById(id);if(!$('route-diagnostics'))return;
   let page=1, sequence=0, detailSequence=0,listController;
   let quick='all',alertFilters=null;
-  const windowMinutes=()=>{if(alertFilters)return 5;const start=$('request-start').value,end=$('request-end').value;return start?Math.max(1/60,Math.min(10080,((end?Date.parse(diagnosticInstant(end)):Date.now())-Date.parse(diagnosticInstant(start)))/60000)):Number($('diagnostic-window').value);};
+  const selectedWindow = () => diagnosticWindow({start:$('request-start').value,
+    end:$('request-end').value, minutes:$('diagnostic-window').value, alert:alertFilters});
   function clearAlert() {
     if(!alertFilters)return;
     if(alertFilters.route)$('request-route-filter').value='';
@@ -133,9 +144,7 @@ export function bootDiagnostics() {
   const investigation = latestRefresh(async ({signal,current}) => {
     const target = $('slowdown-evidence');
     try {
-      const end = alertFilters?.end || ($('request-end').value ? diagnosticInstant($('request-end').value) : new Date().toISOString());
-      const start = alertFilters?.start || ($('request-start').value ? diagnosticInstant($('request-start').value)
-        : new Date(Date.parse(end) - windowMinutes()*60000).toISOString());
+      const {start,end} = selectedWindow();
       const params = new URLSearchParams({start,end,all_users:$('diagnostic-all-users').checked});
       const evidence = await api('?'+params, signal, 'slowdown');
       if (!current()) return;
@@ -152,7 +161,7 @@ export function bootDiagnostics() {
   const metricRefresh=latestRefresh(async({signal,current})=>{
     if(document.hidden||$('live-view').hidden)return;
     try {
-      const minutes=windowMinutes(),time=alertFilters?new Date(alertFilters.end).getTime()/1000:$('request-end').value?Date.parse(diagnosticInstant($('request-end').value))/1000:Math.floor(Date.now()/1000);
+      const {minutes,time} = selectedWindow();
       const data=await queryBatch(diagnosticQueries(minutes),{signal,time});if(!current())return;
       const cards=Object.entries({'':'全部路径',...routes}).map(([route,label])=>{
         const [count,p50,p95,answer]=['count','p50','p95','answer'].map(key=>metricNumber(data[route?'route_'+key:key],route||undefined));
@@ -171,8 +180,8 @@ export function bootDiagnostics() {
       $('request-overview').replaceChildren(...['请求量','完成成功率','首答案 P95','全程 P95'].map((label,i)=>{const item=node('button',null,'request-overview-card');item.type='button';const value=values[i];item.append(node('span',label),node('strong',i===1?successLabel(value,metricNumber(data.completed)):value==null?'未采集':i===0?'约 '+value.toFixed(1):seconds(value)));item.onclick=()=>applyQuick(['all','failure','first_answer','duration'][i]);return item;}));
       const [known,missing,partial,unavailable]=['known','missing','partial','unavailable'].map(key=>metricNumber(data[key]));
       $('usage-coverage').textContent=coverageLabel({known,missing,partial,unavailable});
-      $('diagnostic-freshness').textContent=`${$('request-start').value?'所选时间段':'最近 '+minutes.toFixed(0)+' 分钟'} · ${evaluationTime(new Date(time*1000).toISOString(),'second')+' 北京时间'} 查询 · application-v2`;
-    } catch(error){if(current())$('diagnostic-freshness').textContent='指标暂不可用；保留上次结果，等待重试。';}
+      $('diagnostic-freshness').textContent=`${($('request-start').value || $('request-end').value)?'所选时间段':'最近 '+minutes.toFixed(0)+' 分钟'} · ${evaluationTime(new Date(time*1000).toISOString(),'second')+' 北京时间'} 查询 · application-v2`;
+    } catch(error){if(current())$('diagnostic-freshness').textContent=error instanceof RangeError ? error.message : '指标暂不可用；保留上次结果，等待重试。';}
   });
   const metrics=()=>metricRefresh.run();
   async function detail(id) {
@@ -215,10 +224,10 @@ export function bootDiagnostics() {
     listController?.abort();listController=new AbortController();
     const ticket=++sequence;
     try {
-    const params=new URLSearchParams({page,size:20,all_users:$('diagnostic-all-users').checked});
-    params.set('minutes',Math.max(5,Math.ceil(windowMinutes())));params.set('sort',$('request-sort').value);
+    const {start,end,minutes} = selectedWindow();
+    const params=new URLSearchParams({start,end,page,size:20,completion_window:true,all_users:$('diagnostic-all-users').checked});
+    params.set('minutes',Math.max(5,Math.ceil(minutes)));params.set('sort',$('request-sort').value);
     for(const [id,key] of [['request-outcome','outcome'],['request-model','model'],['request-id-search','request_id']])if($(id).value)params.set(key,$(id).value.trim());
-    for(const [id,key] of [['request-start','start'],['request-end','end']])if($(id).value)params.set(key,diagnosticInstant($(id).value));
     if(quick==='slow')params.set('min_duration',$('request-slow-target').value||10);
     if(quick==='tool')params.set('tool_error','true');
     if($('request-route-filter').value)params.set('route',$('request-route-filter').value);
