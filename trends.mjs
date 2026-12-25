@@ -25,12 +25,21 @@ export function trendScales(points, metric) {
   const groups = [];
   for(const point of points) {
     const previous=groups.at(-1);
-    const connects=metric==='cost'?point.costConnects:metric==='latency'?point.latencyConnects:true;
-    const bothUnknown=previous&&trendValue(point,metric)==null&&trendValue(previous.at(-1),metric)==null;
+    const prior=previous?.at(-1);
+    const full=p=>p && (p.ratedCount ?? p.sampleCount)===p.sampleCount;
+    const passLink=point.passConnects ?? (full(point) && full(prior));
+    const connects=metric==='cost'?point.costConnects:metric==='latency'?point.latencyConnects:
+      passLink && prior && trendValue(point,metric)!=null && trendValue(prior,metric)!=null;
+    const bothUnknown=prior&&trendValue(point,metric)==null&&trendValue(prior,metric)==null;
     if(!previous||(!connects&&!bothUnknown))groups.push([]);
     groups.at(-1).push(point);
   }
   return groups;
+}
+
+export function ratedCoverage(point) {
+  const rated = point.ratedCount ?? point.sampleCount;
+  return point.sampleCount > 0 ? rated / point.sampleCount : null;
 }
 
 function formatMetric(point, metric) {
@@ -52,28 +61,39 @@ function metricChart(points, metric, openRun) {
   line.setAttribute('viewBox',`0 0 ${points.length*100} 50`);
   line.setAttribute('preserveAspectRatio','none');
   line.setAttribute('aria-hidden','true');
+  const segments=metric==='pass'?trendScales(points,metric):[points];
   const coordinates=[];
   for(const [index,point] of points.entries()) {
     const value=trendValue(point,metric);
     const button=node('button','','trend-point');
     button.type='button';
     button.title=`${evaluationTime(point.createdAt)} · ${scenarioProgress(point)} · ${point.variant.promptVersion||String(point.variant.codeRevision ?? '').slice(0,8)||'查看报告'}`;
-    button.setAttribute('aria-label',button.title+' · '+formatMetric(point,metric)+' · 打开报告');
     button.onclick=()=>openRun(point.runId);
     const track=node('span','','trend-track');
     const marker=node('span','',value==null?'trend-gap':'trend-marker');
     if(value!=null){
       const fraction=maximum>0?value/maximum:0;
-      coordinates.push(`${index*100+50},${46-42*fraction}`);
+      coordinates[index]=`${index*100+50},${46-42*fraction}`;
       marker.style.top=`${92-84*fraction}%`;
     }
     track.append(marker);
     button.append(node('strong',formatMetric(point,metric)),track,node('small',evaluationTime(point.createdAt, 'day')));
+    if(metric==='pass'){
+      const coverage=ratedCoverage(point);
+      const caption=coverage==null?'无样本':`有效 ${point.ratedCount??point.sampleCount}/${point.sampleCount}`;
+      button.append(node('small',caption,'trend-coverage'));
+      button.title+=' · '+caption+(coverage==null?'':`（${(coverage*100).toFixed(1)}%）`);
+    }
+    button.setAttribute('aria-label',button.title+' · '+formatMetric(point,metric)+' · 打开报告');
     plot.append(button);
   }
-  if(coordinates.length>1){
+  let offset=0;
+  for(const segment of segments){
+    const pointsInSegment=coordinates.slice(offset,offset+segment.length).filter(Boolean);
+    offset+=segment.length;
+    if(pointsInSegment.length<2)continue;
     const path=document.createElementNS('http://www.w3.org/2000/svg','polyline');
-    path.setAttribute('points',coordinates.join(' '));
+    path.setAttribute('points',pointsInSegment.join(' '));
     path.setAttribute('vector-effect','non-scaling-stroke');
     line.append(path);
   }
@@ -195,7 +215,8 @@ function render(data, metric, openRun) {
     group.append(node('p',`套件 v${first.suiteVersion} · ${modes[first.executionMode]||first.executionMode} · ${segment.points.length} 次运行`,'diagnostic-note'));
     if(segment.breakReasons.length)group.append(node('p',segment.breakReasons.join('、')+'，从这里单独展示。','trend-boundary'));
     group.append(versionBoard(segment.points,openRun));
-    const scales=trendScales(segment.points,metric);
+    if(metric==='pass')group.append(node('p','有效样本变化或整轮没有判定时，折线断开。每个点下方显示有效数 / 总数。','diagnostic-note'));
+    const scales=metric==='pass'?[segment.points]:trendScales(segment.points,metric);
     for(const [index,points] of scales.entries()) {
       if(index>0)group.append(node('p',metric==='cost'?'费用覆盖或计价口径变化':'样本耗时覆盖变化','trend-boundary'));
       group.append(metricChart(points,metric,openRun));
