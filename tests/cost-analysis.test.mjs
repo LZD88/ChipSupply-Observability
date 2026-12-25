@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {costQuery,costMetrics,savingsLabel,emptyCostWindows} from '../diagnostics.mjs';
 
+test('费用历史缺失时保留提示，不能当作没有请求或费用持平',()=>{
+  const zero={requests:0,noCalls:0};
+  const row={current:zero,previous:zero,reason:'incomplete_history',savingRate:0};
+  assert.equal(emptyCostWindows(row),false);
+  assert.equal(savingsLabel(row).label,'—');
+});
+
 test('费用明细沿用原时间窗和范围，模型名不改变查询参数',()=>{
   const query = new URLSearchParams(costQuery('chat +&A',{boundary:'start',until:'end',allUsers:false}));
   assert.deepEqual(Object.fromEntries(query),{model:'chat +&A',start:'start',end:'end',all_users:'false'});

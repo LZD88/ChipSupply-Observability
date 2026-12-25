@@ -311,7 +311,7 @@ export function bootDiagnostics() {
   refreshCoordinator.tick();fromHash();
 }
 const tasks={lookup:'查询业务数据',compare:'采购比价',order:'采购下单',chat:'日常问答',follow_up:'继续审批',other:'其他任务',unknown:'未标记任务'};
-const costReasons={no_samples:'缺少对照样本',missing_prices:'计价不完整',different_basis:'计价口径不同',zero_baseline:'上期均价为零'};
+const costReasons={no_samples:'缺少对照样本',missing_prices:'计价不完整',different_basis:'计价口径不同',zero_baseline:'上期均价为零',incomplete_history:'有费用记录缺失，暂不比较'};
 function amount(currency,value) {
   if(typeof currency!=='string' || !currency.trim() || !Number.isFinite(value) || value<0)return '—';
   if(value>0 && value<1e-8)return currency+' <0.00000001';
@@ -321,7 +321,8 @@ function countOrUnknown(value){
   return Number.isSafeInteger(value) && value>=0 ? value : '—';
 }
 export function emptyCostWindows(total){
-  return [total?.current,total?.previous].every(period=>period?.requests===0 && period.noCalls===0);
+  return total?.reason !== 'incomplete_history' &&
+    [total?.current,total?.previous].every(period=>period?.requests===0 && period.noCalls===0);
 }
 export function costMetrics(period) {
   const subtotals=period?.subtotals;
@@ -439,7 +440,7 @@ function bootCosts(){
       close.type = 'button';
       close.onclick = resetDetails;
       panel.replaceChildren(node('strong',model+' · 本期高成本请求'), close,
-        node('p','每种币种最多列出前 10 条，仅计该模型费用。未完整计价 '+result.excluded+' 条。','diagnostic-note'));
+        node('p','仅列出仍有明细的请求，每种币种最多 10 条，仅计该模型费用。未完整计价 '+result.excluded+' 条。','diagnostic-note'));
       if(!result.items.length) panel.append(node('p','当前范围内没有完整计价的请求。'));
       for(const item of result.items){
         const row = node('button',null,'cost-request');
@@ -465,7 +466,7 @@ function bootCosts(){
     $('cost-groups').replaceChildren(rows.length?renderCostTable(rows,dimension,inspect):node('p',hint));
     const current=countOrUnknown(data.total?.current?.noCalls);
     const previous=countOrUnknown(data.total?.previous?.noCalls);
-    $('cost-note').textContent=detail+'仅统计留存的成功和失败请求。费用按调用时单价估算，只计入完整计价的请求，币种分开统计。未调用模型的请求另计，本期 '+current+' 条，上期 '+previous+' 条。';
+    $('cost-note').textContent=detail+'成功和失败请求的费用单独保存，清理明细不影响汇总。按调用时单价估算，分币种统计完整计价的请求。未调用模型的请求另计，本期 '+current+' 条，上期 '+previous+' 条。';
   }
   function render(){
     const {current,previous}=data.total??{};
@@ -490,7 +491,7 @@ function bootCosts(){
       return card;
     }));
     group();
-    $('cost-status').textContent='';
+    $('cost-status').textContent=data.incomplete ? '时段内有费用记录缺失，仅显示已记录部分，暂停全部环比。' : '';
     $('cost-results').hidden=false;
   }
   const latest=latestRefresh(async({signal,current})=>{
