@@ -111,7 +111,8 @@ export function slowdownText(data) {
   if (data.state === 'insufficient') return ['本期 / 上期 '+count+' 条，每期至少需要 20 条已结束的请求。'];
   const title = '全程 P95 从 '+seconds(data.previous)+' 到 '+seconds(data.current)+' · 两期样本 '+count;
   if (data.state !== 'slower') return [title+' · 未发现明显变慢'];
-  const kinds = {route:'路径',tool:'工具',model:'模型',sandbox:'沙箱',preparation:'准备环境',classification:'识别请求'};
+  const kinds = {route:'路径',tool:'工具',model:'模型',sandbox:'沙箱',preparation:'准备环境',
+    classification:'识别请求',input_check:'输入安全检查'};
   const rows = data.candidates.map(c => {
     const name = c.kind==='route' ? routes[c.name] : c.name===c.kind ? '' : c.name;
     return kinds[c.kind]+' '+(name || '')+' · '+seconds(c.previous)+' → '+seconds(c.current)+

@@ -30,3 +30,9 @@ test('pending requests suppress latency and regression verdicts', () => {
   assert.match(lines[0], /补齐/);
   assert.doesNotMatch(lines[0], /P95|变慢/);
 });
+
+test('input safety delay is shown with its own increase', () => {
+  const data = {state:'slower',counts:[20,20],current:5,previous:1,
+    candidates:[{kind:'input_check',name:'input_check',current:4.1,previous:.1,count:20,previousCount:20}]};
+  assert.ok(slowdownText(data).some(line => line.includes('输入安全检查') && line.includes('4.00')));
+});

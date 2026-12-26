@@ -5,7 +5,7 @@ export function timelineRows(stages,duration) {
     seconds:s.end-s.start,depth:s.parent?1:0
   }));
 }
-const stageNames = {input_check:'安全检查',classification:'识别请求',preparation:'准备环境',
+const stageNames = {input_check:'输入安全检查',classification:'识别请求',preparation:'准备环境',
   model:'模型推理',tool:'工具调用',sandbox:'沙箱执行',standard_quote:'标准比价'};
 
 export function flameRows(stages, duration) {
