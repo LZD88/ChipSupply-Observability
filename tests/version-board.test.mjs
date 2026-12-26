@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rankVersions,runSpread} from '../trends.mjs';
+import {rankVersions,runSpread,trendScales} from '../trends.mjs';
 
 function point(modelId, passedCount, p95Ms, value, overrides={}) {
   return {variant:{modelId,promptVersion:'v1'},sampleCount:10,ratedCount:10,passedCount,p95Ms,
@@ -45,4 +45,20 @@ test('spread measures only eligible runs of the same version', () => {
   const points = [point('a',6,99,1),point('a',1,10,1,{executionErrorCount:9}),
     point('b',1,200,1),current];
   assert.deepEqual(runSpread(points,current),{total:3,runs:2,min:.6,max:.9});
+});
+
+test('model settings separate versions, ranges and lines even with a shared fingerprint prefix', () => {
+  const run = (passed, fingerprint) => point('flash',passed,100,1,{
+    variant:{modelId:'flash',providerId:'gateway',promptVersion:'v1',modelConfigFingerprint:fingerprint},
+    passConnects:false,latencyConnects:false,costConnects:false,priceConnects:true,
+  });
+  const a = run(9,'a'.repeat(64)), b = run(5,'a'.repeat(63)+'b');
+  const points = [a,b];
+  assert.ok(rankVersions(points).comparableCost);
+  assert.deepEqual(rankVersions(points).rows.map(row => row.point), [a,b]);
+  assert.deepEqual(runSpread(points,a), {total:1,runs:1,min:.9,max:.9});
+  assert.equal(rankVersions([...points,run(8,null)]).rows.length, 3);
+  for (const metric of ['pass','latency','cost']) {
+    assert.deepEqual(trendScales(points,metric), [[a],[b]]);
+  }
 });

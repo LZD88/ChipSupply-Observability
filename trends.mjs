@@ -21,6 +21,17 @@ export function trendValue(point, metric) {
   return point.cost?.value??null;
 }
 
+function configurationChanged(before, after) {
+  const a = before.variant || {}, b = after.variant || {};
+  return (a.providerId ?? null) !== (b.providerId ?? null) ||
+    (a.modelConfigFingerprint ?? null) !== (b.modelConfigFingerprint ?? null);
+}
+
+function configurationLabel(variant) {
+  const id = variant?.modelConfigFingerprint;
+  return [variant?.providerId, id && '配置 '+id.slice(0,4)+'…'+id.slice(-4)].filter(Boolean).join(' · ');
+}
+
 export function trendScales(points, metric) {
   const groups = [];
   for(const point of points) {
@@ -31,7 +42,7 @@ export function trendScales(points, metric) {
     const connects=metric==='cost'?point.costConnects:metric==='latency'?point.latencyConnects:
       passLink && prior && trendValue(point,metric)!=null && trendValue(prior,metric)!=null;
     const bothUnknown=prior&&trendValue(point,metric)==null&&trendValue(prior,metric)==null;
-    if(!previous||(!connects&&!bothUnknown))groups.push([]);
+    if(!previous || configurationChanged(prior,point) || (!connects && !bothUnknown))groups.push([]);
     groups.at(-1).push(point);
   }
   return groups;
@@ -68,6 +79,8 @@ function metricChart(points, metric, openRun) {
     const button=node('button','','trend-point');
     button.type='button';
     button.title=`${evaluationTime(point.createdAt)} · ${scenarioProgress(point)} · ${point.variant.promptVersion||String(point.variant.codeRevision ?? '').slice(0,8)||'查看报告'}`;
+    const config = configurationLabel(point.variant);
+    if (config) button.title+=' · '+config;
     button.onclick=()=>openRun(point.runId);
     const track=node('span','','trend-track');
     const marker=node('span','',value==null?'trend-gap':'trend-marker');
@@ -112,7 +125,8 @@ export function failureGroups(segment) {
 // A segment already has the same suite, environment and set of scenario/repetition keys.
 function versionKey(point) {
   const v = point.variant || {};
-  return JSON.stringify([v.modelId, v.promptVersion, v.skillVariant, v.codeRevision]);
+  return JSON.stringify([v.modelId, v.providerId, v.modelConfigFingerprint,
+    v.promptVersion, v.skillVariant, v.codeRevision]);
 }
 
 function eligible(point) {
@@ -134,7 +148,8 @@ export function rankVersions(points) {
   const latest = new Map();
   let priceGroup = 0;
   for (const point of points) {
-    if (!point.costConnects) priceGroup++;
+    // A new model configuration breaks the line but can still share the same prices.
+    if (!(point.priceConnects ?? point.costConnects)) priceGroup++;
     const key = versionKey(point);
     const prior = latest.get(key)?.point;
     if (prior && Date.parse(point.createdAt) < Date.parse(prior.createdAt)) continue;
@@ -175,7 +190,7 @@ function versionBoard(points, openRun) {
     const b = node('button','','version-row');
     b.type = 'button';
     const v = point.variant || {};
-    const name = [v.modelId,v.promptVersion && '提示词 '+v.promptVersion,
+    const name = [v.modelId,configurationLabel(v),v.promptVersion && '提示词 '+v.promptVersion,
       v.skillVariant,String(v.codeRevision ?? '').slice(0,8)].filter(Boolean).join(' · ') || '未记录版本';
     const info = node('span',name);
     info.append(node('small',evaluationTime(point.createdAt)+' · '+scenarioProgress(point)));
@@ -215,10 +230,14 @@ function render(data, metric, openRun) {
     group.append(node('p',`套件 v${first.suiteVersion} · ${modes[first.executionMode]||first.executionMode} · ${segment.points.length} 次运行`,'diagnostic-note'));
     if(segment.breakReasons.length)group.append(node('p',segment.breakReasons.join('、')+'，从这里单独展示。','trend-boundary'));
     group.append(versionBoard(segment.points,openRun));
-    if(metric==='pass')group.append(node('p','有效样本变化或整轮没有判定时，折线断开。每个点下方显示有效数 / 总数。','diagnostic-note'));
+    if(metric==='pass')group.append(node('p','模型配置或有效样本变化、整轮没有判定时，折线断开。每个点下方显示有效数 / 总数。','diagnostic-note'));
     const scales=metric==='pass'?[segment.points]:trendScales(segment.points,metric);
     for(const [index,points] of scales.entries()) {
-      if(index>0)group.append(node('p',metric==='cost'?'费用覆盖或计价口径变化':'样本耗时覆盖变化','trend-boundary'));
+      if(index>0) {
+        const reason = configurationChanged(scales[index-1].at(-1), points[0]) ? '模型配置变化' :
+          metric==='cost' ? '费用覆盖或计价口径变化' : '样本耗时覆盖变化';
+        group.append(node('p',reason,'trend-boundary'));
+      }
       group.append(metricChart(points,metric,openRun));
     }
     for (const {label, items} of failureGroups(segment)) {
