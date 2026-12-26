@@ -100,6 +100,7 @@ export function orderLinkPath(id) {
 }
 
 export function slowdownText(data) {
+  if (data.state === 'incomplete') return ['本期或上期的请求记录尚未补齐，暂停比较耗时。数据补齐后将恢复分析。'];
   const count = data.counts.join(' / ');
   if (data.state === 'detail_missing') return ['部分明细已清理，请选择至少一分钟的时段查看历史汇总。'];
   if (data.state === 'too_many') return ['请求超过 2,000 条，请缩短时间范围后分析。'];

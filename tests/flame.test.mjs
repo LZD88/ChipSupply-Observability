@@ -23,3 +23,10 @@ test('rising share and unchanged route latency are both visible', () => {
     routeShifts:[{route:'sandbox',previousShare:.05,share:.1,previous:10,current:10}]};
   assert.ok(slowdownText(data).some(line => line.includes('5.0%') && line.includes('10.0%')));
 });
+
+test('pending requests suppress latency and regression verdicts', () => {
+  const lines = slowdownText({state:'incomplete',counts:[null,null],current:1,previous:1,candidates:[]});
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /补齐/);
+  assert.doesNotMatch(lines[0], /P95|变慢/);
+});
