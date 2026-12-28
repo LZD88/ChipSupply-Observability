@@ -543,3 +543,28 @@ footer{display:flex;gap:16px;justify-content:space-between;padding:25px 0 0;colo
  #budget-list article>strong {text-align:right}
  #budget-form:not([hidden]) label:not([hidden]) {width:100%}
 }
+
+.timing-panel{margin-top:16px;padding:16px 18px;border:1px solid #d8e6e5;border-radius:12px;background:linear-gradient(115deg,#f4faf8,#fcfdfd 65%)}
+.timing-head,.timing-actions,.timing-confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.timing-head{justify-content:space-between;margin-bottom:8px}
+.timing-head h3{font-size:16px;line-height:1.5;font-weight:650;color:#183c47;margin:0}
+.timing-panel [hidden],#timing-notice:empty{display:none}
+#timing-summary{font-variant-numeric:tabular-nums;font-size:14px;line-height:1.6;color:#40586a}
+#timing-summary strong{color:#125e50;font-size:19px;display:block;line-height:1.5}
+#timing-summary strong[data-slower]{color:#944720}
+.timing-bar{display:grid;grid-template-columns:6em minmax(40px,1fr) minmax(7em,max-content);align-items:center;gap:12px;margin:8px 0}
+.timing-bar i{height:8px;background:#dfe9ed;border-radius:5px;overflow:hidden}
+.timing-bar b{display:block;height:100%;border-radius:inherit;background:#7491a7}
+.timing-bar+.timing-bar b{background:#16816b}
+.timing-bar span:last-child{text-align:right}
+#timing-form{border-top:1px solid #d8e6e5;padding-top:12px;margin-top:14px}
+.timing-actions,.timing-confirm{margin:14px 0;font-size:14px;color:#354d60}
+.timing-confirm{flex-wrap:nowrap;align-items:baseline}
+.timing-picker{display:inline-flex;align-items:center;position:relative;overflow:hidden;background:white;color:#185d55;border:1px solid #bfd6ce;border-radius:8px;padding:8px 14px;cursor:pointer}
+.timing-picker:focus-within{outline:2px solid #16816b;outline-offset:3px}
+.timing-picker input{cursor:pointer;position:absolute;inset:0;opacity:0;width:100%}
+#timing-selected{overflow-wrap:anywhere}
+#timing-submit{color:white;background:#126852;border-color:#126852}
+#timing-notice{margin-top:10px;color:#155c4b}
+#timing-notice[data-error]{color:#a13d27}
+@container (max-width:480px){.timing-panel{padding:12px}.timing-bar{grid-template-columns:auto 1fr;gap:4px}.timing-bar i{grid-row:2;grid-column:1/-1}.timing-head h3{font-size:15px}}

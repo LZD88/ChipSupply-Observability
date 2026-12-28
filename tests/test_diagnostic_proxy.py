@@ -13,12 +13,15 @@ class DiagnosticProxyTests(unittest.TestCase):
                 self.rfile.read(int(self.headers["Content-Length"]))
                 self.do_GET()
 
+            do_POST = do_PUT
+
         opener = build_opener(ProxyHandler({}))
         with running(BudgetAgent) as agent, running(partial(
                 DashboardHandler, prometheus_url="http://127.0.0.1:1",agent_api_url=agent)) as dashboard:
             headers = {"Cookie":"deepagent_session=opaque","X-Requested-With":"DeepAgent"}
-            for path,verb in [("/api/diagnostics/budgets","PUT"),("/api/diagnostics/slowdown","GET")]:
-                req = Request(dashboard+path,data=b"{}" if verb=="PUT" else None,method=verb,headers=headers)
+            for path,verb in [("/api/diagnostics/budgets","PUT"),("/api/diagnostics/slowdown","GET"),
+                              ("/api/diagnostics/business-value/import","POST")]:
+                req = Request(dashboard+path,data=b"{}" if verb!="GET" else None,method=verb,headers=headers)
                 with opener.open(req) as response:
                     self.assertEqual(json.load(response)["path"],path)
             with self.assertRaises(HTTPError) as error:

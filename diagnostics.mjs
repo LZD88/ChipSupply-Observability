@@ -451,6 +451,140 @@ export function businessMetrics(data) {
   return {metrics, cost, note, warnings};
 }
 
+const timingHeader = '匿名任务编号,任务类型,完成方式,完成时间,用时秒';
+
+export function timingTemplate() {
+  const rows = [timingHeader];
+  for (let i = 0; i < 10; i++) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const id = Array.from(bytes, (b, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') +
+      b.toString(16).padStart(2, '0')).join('');
+    rows.push(id + ',,纯人工,,', id + ',,助手辅助,,');
+  }
+  return '\uFEFF' + rows.join('\r\n') + '\r\n';
+}
+
+export function parseTimings(text) {
+  const [header, ...lines] = text.trim().split(/\r?\n/);
+  if (header !== timingHeader) throw new Error('表头不匹配，请使用下载的 UTF-8 CSV 模板。');
+  const rows = [];
+  const types = new Map([['比价', 'quote'], ['下单', 'order'], ['复核', 'review']]);
+  const methods = new Map([['纯人工', 'manual'], ['助手辅助', 'assisted']]);
+  for (const [i, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    const fields = line.split(',').map(v => v.trim());
+    const [taskKey, type, mode, stamp, seconds] = fields;
+    const operation = types.get(type), method = methods.get(mode);
+    if (fields.length === 5 && !type && !stamp && !seconds && method) continue;
+    const fail = () => { throw new Error('第 ' + (i + 2) + ' 行格式有误，请检查匿名编号、任务类型、方式、时间和秒数。'); };
+    if (fields.length !== 5 || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(taskKey)
+        || !operation || !method || !/^[1-9]\d{0,4}$/.test(seconds) || Number(seconds) > 86400
+        || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(stamp)) fail();
+    const iso = stamp.replace(' ', 'T');
+    const measuredAt = iso + '+08:00';
+    if (!Number.isFinite(Date.parse(measuredAt)) || Date.parse(measuredAt) > Date.now()
+        || new Date(iso + 'Z').toISOString().slice(0, 19) !== iso) fail();
+    rows.push({taskKey, operation, method, measuredAt, seconds: Number(seconds)});
+  }
+  if (!rows.length || rows.length > 200) throw new Error('请填写 1 至 200 条实测记录。');
+  return {source: 'measured', rows};
+}
+
+export function comparisonText(comparison) {
+  const {pairs, unpaired, manualSeconds, assistedSeconds, savedSeconds, savedRatio} = comparison || {};
+  if (!pairs || ![manualSeconds, assistedSeconds, savedSeconds, savedRatio].every(Number.isFinite)) {
+    return {detail: unpaired ? unpaired + ' 条记录还缺少同任务对照，暂不计算用时变化。'
+      : '所选时段没有配对实测记录。导入同一任务的两种用时后，即可对照。'};
+  }
+  const change = savedSeconds > 0 ? '少用' : '多用';
+  return {
+    title: savedSeconds === 0 ? '两种方式总用时相同'
+      : '助手辅助共' + change + ' ' + orderDuration(Math.abs(savedSeconds)) + '（' + (Math.abs(savedRatio) * 100).toFixed(1) + '%）',
+    detail: '来自导入的 ' + pairs + ' 组同任务实测' + (unpaired ? ' · ' + unpaired + ' 条未配对，未计入' : '') + ' · 仅代表本次样本',
+    bars: [['纯人工', manualSeconds], ['助手辅助', assistedSeconds]],
+  };
+}
+
+function displayComparison(target, data) {
+  const summary = comparisonText(data);
+  target.replaceChildren();
+  if (summary.title) {
+    const title = node('strong', summary.title);
+    title.toggleAttribute('data-slower', data.savedSeconds < 0);
+    target.append(title);
+    for (const [label, seconds] of summary.bars) {
+      const line = node('div', '', 'timing-bar'), track = node('i'), bar = node('b');
+      bar.style.width = (seconds / Math.max(data.manualSeconds, data.assistedSeconds) * 100) + '%';
+      track.setAttribute('aria-hidden', 'true');
+      track.append(bar);
+      line.append(node('span', label), track, node('span', orderDuration(seconds)));
+      target.append(line);
+    }
+  }
+  target.append(node('span', summary.detail));
+}
+
+function bindTimingImport($, refresh) {
+  const form = $('timing-form'), input = $('timing-file'), button = $('timing-open');
+  const notice = $('timing-notice'), submit = $('timing-submit');
+  const feedback = (message, error = false) => {
+    notice.textContent = message;
+    notice.toggleAttribute('data-error', error);
+  };
+  button.onclick = () => {
+    form.hidden = !form.hidden;
+    button.setAttribute('aria-expanded', String(!form.hidden));
+    feedback('');
+  };
+  $('timing-template').onclick = () => {
+    const url = URL.createObjectURL(new Blob([timingTemplate()], {type: 'text/csv;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '采购用时对照.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  input.onchange = () => {
+    $('timing-confirm').checked = false;
+    $('timing-selected').textContent = input.files[0] ? '已选择文件' : '限 200 条，64 KB 以内';
+    feedback('');
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    feedback('正在核对记录…');
+    try {
+      const file = input.files[0];
+      if (!file || file.size > 65536) throw new Error('请选择 64 KB 以内的 CSV 文件。');
+      const batch = parseTimings(await file.text());
+      const response = await fetch('/api/diagnostics/business-value/import', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
+        headers: {'Content-Type': 'application/json', 'X-Requested-With': 'DeepAgent'},
+        body: JSON.stringify(batch),
+      });
+      if (!response.ok) {
+        throw new Error(({401: '登录已过期，请重新登录。', 403: '当前账号没有实测导入权限。',
+          409: '同一任务已有不同记录，整批未导入。请核对匿名编号和完成方式。',
+          422: '数据格式有误，请核对时间和用时。'})[response.status] || '导入未确认，请刷新后核对。');
+      }
+      const data = await response.json();
+      form.reset();
+      form.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      $('timing-selected').textContent = '限 200 条，64 KB 以内';
+      feedback('新增 ' + data.inserted + ' 条，已存在 ' + data.duplicates + ' 条。按记录完成时间统计。');
+      refresh();
+    } catch (error) {
+      feedback(error.name === 'Error' ? error.message : '导入结果未确认，请刷新后核对。重复导入不会重复计数。', true);
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+
 function bootBusinessValue() {
   const $ = id => document.getElementById(id);
   const results = $('value-results');
@@ -461,6 +595,8 @@ function bootBusinessValue() {
     $('value-status').textContent = text;
     $('value-metrics').replaceChildren();
     $('value-spend').replaceChildren();
+    $('timing-summary').replaceChildren();
+    $('timing-notice').textContent = '';
     $('value-warning').textContent = '';
   }
   const latest = latestRefresh(async ({signal, current}) => {
@@ -479,11 +615,18 @@ function bootBusinessValue() {
       $('value-period').textContent = '北京时间 ' + shortTime(data.since) + ' 至 ' + shortTime(data.until);
       $('value-status').textContent = '';
       $('value-warning').textContent = warnings.join(' ');
+      displayComparison($('timing-summary'), data.timingComparison);
+      $('timing-open').hidden = !data.canImportTimings || data.allUsers;
+      if ($('timing-open').hidden) {
+        $('timing-form').hidden = true;
+        $('timing-open').setAttribute('aria-expanded', 'false');
+      }
       results.hidden = false;
     } catch (error) {
       if (current()) clear(error.name === 'Error' ? error.message : '暂时无法读取采购成效，请稍后刷新。');
     }
   });
+  bindTimingImport($, () => latest.run());
   $('value-scope').onchange = $('value-hours').onchange = $('value-refresh').onclick = () => {
     clear('正在读取采购记录…');
     latest.run();

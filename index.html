@@ -116,12 +116,32 @@
         <div id="value-metrics"></div>
         <div id="value-spend"></div>
         <p id="value-warning" role="status"></p>
+        <section class="timing-panel" aria-labelledby="timing-title">
+          <div class="timing-head">
+            <h3 id="timing-title">同任务用时对照</h3>
+            <button type="button" class="wb-secondary" id="timing-open" aria-controls="timing-form" aria-expanded="false" hidden>导入实测记录</button>
+          </div>
+          <div id="timing-summary" aria-live="polite"></div>
+          <form id="timing-form" hidden>
+            <p>按同一任务分别记录纯人工和助手辅助用时。模板已生成匿名编号，别填姓名、订单号或采购原文。</p>
+            <p>任务类型填比价、下单或复核。时间填北京时间，如 2026-01-01 15:30:00。未使用的模板行留空。</p>
+            <div class="timing-actions">
+              <button id="timing-template" class="wb-secondary" type="button">下载 CSV 模板</button>
+              <label class="timing-picker">选择文件<input type="file" id="timing-file" accept=".csv,text/csv" required></label>
+              <span id="timing-selected">限 200 条，64 KB 以内</span>
+            </div>
+            <label class="timing-confirm"><input type="checkbox" required id="timing-confirm">确认这是我已脱敏的实测记录，两种方式按相同标准完成任务。</label>
+            <button class="wb-secondary" type="submit" id="timing-submit">确认导入</button>
+          </form>
+          <p id="timing-notice" role="status"></p>
+        </section>
       </div>
       <details class="value-explanation">
         <summary>这些数字怎么算？</summary>
         <p>按时段内新增且保留证据的比价决策统计。只计截至刷新时助手已确认的 ERP 建单，平均用时从比价决策生成算到确认建单，包含等待审批和异常核对时间。</p>
         <p>推荐采纳率按有推荐的决策计算，只有派单物料与推荐一致且建单成功才算采纳。采纳率能反映实际使用情况，不能说明推荐本身是否准确。</p>
         <p>人工介入率按所有决策计算。人工批准或驳回都算介入，同一决策只计一次。等待审批和系统拒单不计入。</p>
+        <p>用时对照只统计同账号、同匿名编号、同任务类型且两次都在所选时段内完成的实测记录。变化比例按两种方式总用时之差除以人工总用时计算。样本由用户导入，不推算公司整体收益。</p>
         <p>模型费用包含同期成功或失败的所有线上请求，按调用时单价分币种估算。这里只列已知小计，包含部分计价的请求。下方成本分析仅用完整计价的请求比较。</p>
       </details>
     </section>
