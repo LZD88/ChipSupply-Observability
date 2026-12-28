@@ -413,6 +413,87 @@ function renderCostTable(rows,dimension,inspect) {
   return table;
 }
 
+function orderDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  if (seconds > 0 && seconds < 0.1) return '<0.1 秒';
+  if (seconds < 59.95) return Number(seconds.toFixed(1)) + ' 秒';
+  const rounded = Math.round(seconds);
+  if (rounded < 3600) return Math.floor(rounded / 60) + ' 分' + (rounded % 60 ? ' ' + rounded % 60 + ' 秒' : '');
+  return Number((seconds / 3600).toFixed(1)) + ' 小时';
+}
+
+export function businessMetrics(data) {
+  const rate = (value, count) => count > 0 && Number.isFinite(value) && value >= 0 && value <= 1
+    ? (value * 100).toFixed(1) + '%' : '—';
+  const {decisions, orders, recommendations, adopted, interventions, modelCosts: costs} = data;
+  const metrics = [
+    ['比价转化率', rate(data.orderRate, decisions),
+      decisions ? orders + ' 单 / ' + decisions + ' 次比价' : '暂无比价决策'],
+    ['平均下单用时', orders > 0 ? orderDuration(data.meanOrderSeconds) : '—',
+      orders ? '已建单 ' + orders + ' 笔' : '暂无已确认订单'],
+    ['推荐采纳率', rate(data.adoptionRate, recommendations),
+      recommendations ? adopted + ' 单 / ' + recommendations + ' 次推荐' : '暂无可用推荐'],
+    ['人工介入率', rate(data.interventionRate, decisions),
+      decisions ? interventions + ' 次 / ' + decisions + ' 次比价' : '暂无比价决策'],
+  ];
+  const totals = Object.entries(costs.knownCosts).map(([currency, value]) => amount(currency, value));
+  const warnings = [];
+  if (data.unverifiable > 0) warnings.push(data.unverifiable + ' 笔建单缺少物料证据，暂未计入采纳。');
+  if (costs.state === 'incomplete') {
+    if (costs.pendingUsage) warnings.push('部分用量等待核对。');
+    if (costs.missingRecords > 0) warnings.push('缺少 ' + costs.missingRecords + ' 条计价记录。');
+    warnings.push('费用只列已知小计，未完整计价或涉及多种币种。');
+  }
+  const cost = costs.state === 'no_calls' ? '未调用模型' : costs.state === 'no_requests' ? '暂无已完成请求'
+    : totals.join(' / ') || '费用未知';
+  const note = '同期 ' + costs.completedRequests + ' 条请求 · ' + costs.fullyPriced + ' 条完整计价 · '
+    + costs.withoutModel + ' 条未调用模型';
+  return {metrics, cost, note, warnings};
+}
+
+function bootBusinessValue() {
+  const $ = id => document.getElementById(id);
+  const results = $('value-results');
+  if (!results) return;
+  function clear(text) {
+    results.hidden = true;
+    $('value-period').textContent = '';
+    $('value-status').textContent = text;
+    $('value-metrics').replaceChildren();
+    $('value-spend').replaceChildren();
+    $('value-warning').textContent = '';
+  }
+  const latest = latestRefresh(async ({signal, current}) => {
+    const params = new URLSearchParams({hours: $('value-hours').value, all_users: $('value-scope').value});
+    try {
+      const data = await api('?' + params, signal, 'business-value');
+      if (!current()) return;
+      const {metrics, cost, note, warnings} = businessMetrics(data);
+      $('value-metrics').replaceChildren(...metrics.map(([label, value, detail]) => {
+        const item = node('article');
+        item.append(node('span', label), node('strong', value), node('small', detail));
+        return item;
+      }));
+      $('value-spend').replaceChildren(node('span', '模型费用估算'), node('strong', cost), node('small', note));
+      const shortTime = stamp => evaluationTime(stamp).slice(5);
+      $('value-period').textContent = '北京时间 ' + shortTime(data.since) + ' 至 ' + shortTime(data.until);
+      $('value-status').textContent = '';
+      $('value-warning').textContent = warnings.join(' ');
+      results.hidden = false;
+    } catch (error) {
+      if (current()) clear(error.name === 'Error' ? error.message : '暂时无法读取采购成效，请稍后刷新。');
+    }
+  });
+  $('value-scope').onchange = $('value-hours').onchange = $('value-refresh').onclick = () => {
+    clear('正在读取采购记录…');
+    latest.run();
+  };
+  refreshCoordinator.add('business-value', ({signal}) => {
+    signal.addEventListener('abort', () => latest.cancel(), {once: true});
+    return latest.run();
+  }, liveDiagnosticsVisible, 60000);
+}
+
 function bootCosts(){
   const $=id=>document.getElementById(id);
   if(!$('cost-results'))return;
@@ -650,4 +731,4 @@ function bootBudgets() {
     return latest.run();
   },liveDiagnosticsVisible,60000);
 }
-if(typeof document!=='undefined'){bootCosts();bootBudgets();bootDiagnostics();}
+if(typeof document!=='undefined'){bootBusinessValue();bootCosts();bootBudgets();bootDiagnostics();}

@@ -94,6 +94,37 @@
       <div id="request-overview" class="request-overview"></div>
       <div class="investigation-actions"><button data-request-quick="all">全部请求</button><button data-request-quick="failure">处理失败</button><button data-request-quick="slow">超过目标耗时</button><button data-request-quick="tool">工具报错</button><label>耗时目标 <input id="request-slow-target" type="number" min="0.1" max="86400" step="0.1" value="10"> 秒</label></div>
     </section>
+    <section class="panel business-value" aria-labelledby="value-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="value-title">采购成效</h2>
+          <p id="value-period" class="diagnostic-note"></p>
+        </div>
+        <div class="cost-controls">
+          <select id="value-scope" aria-label="采购成效统计账号">
+            <option value="false">我的数据</option><option value="true">全部账号（需授权）</option>
+          </select>
+          <select id="value-hours" aria-label="采购成效统计时段">
+            <option value="1">最近 1 小时</option><option value="6">最近 6 小时</option>
+            <option value="24" selected>最近 24 小时</option><option value="72">最近 3 天</option>
+          </select>
+          <button class="wb-secondary" id="value-refresh" type="button">刷新</button>
+        </div>
+      </div>
+      <p id="value-status" role="status" aria-atomic="true">正在读取采购记录…</p>
+      <div id="value-results" hidden>
+        <div id="value-metrics"></div>
+        <div id="value-spend"></div>
+        <p id="value-warning" role="status"></p>
+      </div>
+      <details class="value-explanation">
+        <summary>这些数字怎么算？</summary>
+        <p>按时段内新增且保留证据的比价决策统计。只计截至刷新时助手已确认的 ERP 建单，平均用时从比价决策生成算到确认建单，包含等待审批和异常核对时间。</p>
+        <p>推荐采纳率按有推荐的决策计算，只有派单物料与推荐一致且建单成功才算采纳。采纳率能反映实际使用情况，不能说明推荐本身是否准确。</p>
+        <p>人工介入率按所有决策计算。人工批准或驳回都算介入，同一决策只计一次。等待审批和系统拒单不计入。</p>
+        <p>模型费用包含同期成功或失败的所有线上请求，按调用时单价分币种估算。这里只列已知小计，包含部分计价的请求。下方成本分析仅用完整计价的请求比较。</p>
+      </details>
+    </section>
     <section class="panel daily-budget" aria-labelledby="budget-heading">
       <div class="panel-head">
         <div><h3 id="budget-heading">我的每日预算</h3><p id="budget-day" class="diagnostic-note"></p></div>

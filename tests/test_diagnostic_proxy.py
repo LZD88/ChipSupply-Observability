@@ -25,6 +25,43 @@ class DiagnosticProxyTests(unittest.TestCase):
                 opener.open(Request(dashboard+"/api/diagnostics/budgets",method="PUT",data=b"{}"))
             self.assertEqual(error.exception.code,403)
 
+    def test_cancelled_business_response_does_not_send_another_error(self):
+        import http.client
+        import io
+        import threading
+
+        finished = threading.Event()
+        escaped = []
+        writes = []
+
+        class ClosedClient(io.BytesIO):
+            def write(self, data):
+                writes.append(data)
+                raise ConnectionAbortedError("browser cancelled request")
+
+        class CancelledResponse(DashboardHandler):
+            def setup(self):
+                super().setup()
+                self.wfile = ClosedClient()
+
+            def handle(self):
+                try:
+                    super().handle()
+                except Exception as exc:
+                    escaped.append(exc)
+                finally:
+                    finished.set()
+
+        with running(FakeAgent) as agent, running(partial(
+                CancelledResponse, prometheus_url="http://127.0.0.1:1", agent_api_url=agent)) as dashboard:
+            req = Request(dashboard + '/api/diagnostics/business-value',
+                          headers={'Cookie': 'deepagent_session=opaque'})
+            with self.assertRaises(http.client.RemoteDisconnected):
+                build_opener(ProxyHandler({})).open(req, timeout=4)
+            self.assertTrue(finished.wait(2))
+            self.assertEqual(escaped, [])
+            self.assertEqual(len(writes), 1)
+
     def test_cost_read_preserves_window_cookie_and_rejects_writes(self):
         opener = build_opener(ProxyHandler({}))
         path = '/api/diagnostics/costs?hours=6&all_users=false'
