@@ -333,7 +333,7 @@ services:
   grafana:
     profiles: [full]
     mem_limit: 384m
-    image: grafana/grafana:11.3.1
+    image: grafana/grafana:13.4.1
     entrypoint: ["/bin/sh", "-ec", 'test -n "$$GF_SECURITY_ADMIN_PASSWORD" || { echo "Set GRAFANA_ADMIN_PASSWORD"; exit 1; }; exec /run.sh']
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
