@@ -52,6 +52,7 @@ services:
     restart: "no"
 
   evaluation-mysql:
+    profiles: [evaluation, full]
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: ${EVALUATION_MYSQL_ROOT_PASSWORD:-}
@@ -67,6 +68,7 @@ services:
       retries: 30
 
   evaluation-source-bootstrap:
+    profiles: [evaluation, full]
     build: ../ChipChain-Procurement-Agent
     command: ["python", "-m", "agent.schema_init"]
     environment:
@@ -86,6 +88,7 @@ services:
     restart: "no"
 
   evaluation-db-bootstrap:
+    profiles: [evaluation, full]
     build: ../ChipChain-Procurement-Agent
     command: ["python", "-m", "agent.evaluation.database_init", "--grants"]
     environment:
@@ -144,7 +147,8 @@ services:
       CHIP_AGENT_PASSWORD: ${CHIP_AGENT_PASSWORD:?请设置 CHIP_AGENT_PASSWORD}
       CHIP_JWT_SECRET: ${CHIP_JWT_SECRET:?请设置 CHIP_JWT_SECRET}
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
-      CHIP_TRACE_SAMPLING: "1.0"
+      CHIP_TRACE_SAMPLING: ${CHIP_TRACE_SAMPLING:-0.0}
+      MANAGEMENT_TRACING_ENABLED: ${MANAGEMENT_TRACING_ENABLED:-false}
     ports: ["8082:8082"]
     depends_on:
       mysql: {condition: service_healthy}
@@ -169,7 +173,7 @@ services:
       MCP_INVOCATION_SIGNING_SECRET: ${MCP_INVOCATION_SIGNING_SECRET:?请设置 MCP_INVOCATION_SIGNING_SECRET}
       ORDER_RECONCILIATION_MAX_ATTEMPTS: ${ORDER_RECONCILIATION_MAX_ATTEMPTS:-3}
       ORDER_RECONCILIATION_RETRY_IF_ABSENT: ${ORDER_RECONCILIATION_RETRY_IF_ABSENT:-false}
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_SERVICE_NAME: chipchain-mcp
     ports: ["8000:8000"]
     depends_on:
@@ -193,7 +197,7 @@ services:
       SANDBOX_DOMAIN: ${SANDBOX_DOMAIN:-http://host.docker.internal:8080}
       SANDBOX_API_KEY: ${SANDBOX_API_KEY:-}
       CORS_ORIGINS: http://localhost:3000
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_SERVICE_NAME: chipchain-procurement-agent
       MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
       DEEPSEEK_INPUT_USD_PER_M_TOKENS: ${DEEPSEEK_INPUT_USD_PER_M_TOKENS:-0.28}
@@ -209,6 +213,8 @@ services:
     restart: on-failure
 
   release-api:
+    profiles: [evaluation, full]
+    mem_limit: 512m
     build: ../ChipChain-Procurement-Agent
     command: ["python", "-m", "uvicorn", "api_view.release_main:app", "--host", "0.0.0.0", "--port", "8092"]
     environment:
@@ -237,6 +243,8 @@ services:
     restart: on-failure
 
   evaluation-api:
+    profiles: [evaluation, full]
+    mem_limit: 512m
     build: ../ChipChain-Procurement-Agent
     command: ["python", "-m", "uvicorn", "api_view.evaluation_main:app", "--host", "0.0.0.0", "--port", "8091"]
     environment:
@@ -252,6 +260,7 @@ services:
       EVALUATION_DB_NAME: evaluation_db
       EVALUATION_API_DB_USER: chipchain_eval_api
       EVALUATION_API_DB_PASSWORD: ${EVALUATION_API_DB_PASSWORD:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
       EVALUATION_API_POOL_SIZE: ${EVALUATION_API_POOL_SIZE:-3}
       MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
     expose: ["8091"]
@@ -266,6 +275,8 @@ services:
     restart: unless-stopped
 
   evaluation-worker:
+    profiles: [evaluation, full]
+    mem_limit: 1g
     build: ../ChipChain-Procurement-Agent
     command: ["python", "-m", "agent.evaluation.worker"]
     environment:
@@ -274,6 +285,10 @@ services:
       EVALUATION_DB_USER: chipchain_evaluation
       EVALUATION_DB_PASSWORD: ${EVALUATION_DB_PASSWORD:-}
       EVALUATION_DB_NAME: evaluation_db
+      PYTHON_DOTENV_DISABLED: "1"
+      EVALUATION_MODEL_API_KEY: ${EVALUATION_MODEL_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+      MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
       EVALUATION_WORKER_POLL_SECONDS: ${EVALUATION_WORKER_POLL_SECONDS:-2}
       EVALUATION_WORKER_LEASE_SECONDS: ${EVALUATION_WORKER_LEASE_SECONDS:-120}
     depends_on:
@@ -286,6 +301,8 @@ services:
     depends_on: [agent-api]
 
   otel-collector:
+    profiles: [full]
+    mem_limit: 256m
     image: otel/opentelemetry-collector-contrib:0.113.0
     command: ["--config=/etc/otelcol/config.yml"]
     volumes: ["./ops/otel-collector/config.yml:/etc/otelcol/config.yml:ro"]
@@ -293,6 +310,8 @@ services:
     depends_on: [tempo]
 
   tempo:
+    profiles: [full]
+    mem_limit: 512m
     image: grafana/tempo:2.6.1
     command: ["-config.file=/etc/tempo/tempo.yml"]
     volumes:
@@ -301,6 +320,8 @@ services:
     ports: ["3200:3200"]
 
   prometheus:
+    profiles: [evaluation, full]
+    mem_limit: 512m
     image: prom/prometheus:v2.55.1
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
     volumes:
@@ -310,10 +331,13 @@ services:
     depends_on: [erp, agent-api, rabbitmq]
 
   grafana:
+    profiles: [full]
+    mem_limit: 384m
     image: grafana/grafana:11.3.1
+    entrypoint: ["/bin/sh", "-ec", 'test -n "$$GF_SECURITY_ADMIN_PASSWORD" || { echo "Set GRAFANA_ADMIN_PASSWORD"; exit 1; }; exec /run.sh']
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?请设置 GRAFANA_ADMIN_PASSWORD}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana-data:/var/lib/grafana
@@ -323,9 +347,11 @@ services:
     depends_on: [prometheus, tempo]
 
   observability:
+    profiles: [evaluation, full]
+    mem_limit: 96m
     build: .
     ports: ["3002:80"]
-    depends_on: [prometheus, tempo, grafana, agent-api]
+    depends_on: [prometheus, agent-api]
     restart: unless-stopped
 
 volumes:

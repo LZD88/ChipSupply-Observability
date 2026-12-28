@@ -15,23 +15,33 @@
 
 ## 一键启动
 
-先按 [README](README.md#仓库布局与依赖) 将三个仓库克隆到同一级目录，再进入本仓库根目录执行以下步骤。
+在 Linux 虚拟机内将观测中心、助手和 ERP 仓库放在同一级目录。进入观测仓根目录，将 `.env.example` 复制为 `.env`。使用独立随机密码，签名密钥 `MCP_INVOCATION_SIGNING_SECRET` 至少 32 字节。只在虚拟机使用 Docker Engine，启动器不调用 Windows Docker Desktop。
 
-1. 将 `.env.example` 复制为 `.env`，填写所有必填项。`DECISION_DB_PASSWORD` 与
-   `EVALUATION_DB_PASSWORD` 使用两个不同的随机值，`MCP_INVOCATION_SIGNING_SECRET` 至少
-   32 字节；不要把 `.env` 提交到仓库。
-2. 按需设置 `APP_CAPABILITY_BOOTSTRAP=reviewer=evaluation:view,maintainer=evaluation:view|evaluation:maintain`。
-3. 执行 `docker compose config`，确认必填变量齐全且渲染配置中没有意外 ERP 凭据进入
-   `evaluation-worker`。
-4. 在本目录执行 `docker compose up --build -d`。
-5. 使用 `docker compose ps` 和
-   `docker compose logs -f agent-schema-init decision-db-bootstrap erp agent-api mcp evaluation-worker`
-   查看状态。
+| 组合 | 常驻 | 新增能力 | 额外服务的内存上限 |
+|---|---:|---|---:|
+| daily | 7 | 在线 MySQL、Redis、RabbitMQ、ERP、MCP、助手前后端 | 沿用原配置 |
+| evaluation | 13 | 加独立评测库、评测 API、Worker、提示词发布、Prometheus、观测中心 | 3424 MiB |
+| full | 16 | 再加 Tempo、OpenTelemetry Collector、Grafana，开启链路上报 | 另加 1152 MiB |
 
-`agent-schema-init` 使用部署数据库管理员创建加法表后即退出；`decision-db-bootstrap` 随后只向
-`chipchain_mcp` 授予决策/事件/claim 所需权限，只向 `chipchain_evaluation` 授予评测队列与结果表
-所需权限。worker 不配置 `JAVA_API_*`、`ERP_MCP_URL` 或 `ERP_API_TOKEN`，工作流订单调用只进入
+常驻数不含初始化容器，三个组合分别有 2、4、4 个一次性初始化任务。上限是新增服务的配置值之和，不代表实测占用，也不包括沙箱、Nacos、Langfuse 或单独配置的网关。默认 `docker compose up` 仅选择日常组件。评测与完整组合需设置 `EVALUATION_MYSQL_ROOT_PASSWORD`、`EVALUATION_DB_PASSWORD`、`EVALUATION_API_DB_PASSWORD`、`EVALUATION_RELEASE_DB_PASSWORD`、`EVALUATION_SOURCE_PASSWORD` 和 `RELEASE_SOURCE_PASSWORD`。完整观测另需 `GRAFANA_ADMIN_PASSWORD`。
+
+```sh
+python3 ops/vm_stack.py daily plan
+python3 ops/vm_stack.py evaluation dry-run
+python3 ops/vm_stack.py evaluation up
+python3 ops/vm_stack.py evaluation status
+```
+
+- 用 `daily`、`evaluation` 或 `full` 选定组合。`plan` 检查依赖并输出服务和限制，不打印配置中的密钥。`dry-run` 使用 Compose 的模拟创建，不下载镜像、不执行迁移。单独校验日常配置时可运行 `docker compose config --quiet`。一次性任务的真实完成状态由 `up` 等待。`status` 列出服务和实际内存用量。
+- 启动不会自动关闭已有服务。从完整组合切回日常时，先确认队列没有执行中的任务，在同一项目下按需用 `docker compose --profile full stop` 停止本栈，再启动目标组合。保留数据卷，勿影响虚拟机内其他项目。
+- 按需设置 `APP_CAPABILITY_BOOTSTRAP=reviewer=evaluation:view,maintainer=evaluation:view|evaluation:maintain`。审批和发布账号分配独立权限。观测中心 3002 的用时导入需要 `procurement:import`。
+
+`agent-schema-init` 使用部署数据库管理员建表后退出。`decision-db-bootstrap` 只为 `chipchain_mcp` 授予决策、事件、认领记录和审计所需权限。
+`evaluation-db-bootstrap` 创建独立评测表和角色，`evaluation-source-bootstrap` 在在线库单独配置受限来源账号。两者都不阻塞助手与 MCP。旧数据需先按助手仓库 `docs/evaluation-database.md` 停写、复制、校验，再启用新实例。
+`chipchain_evaluation` 仅获得读取版本、处理队列、记录心跳、写入结果与审计所需的权限。worker 不配置 `JAVA_API_*`、`ERP_MCP_URL` 或 `ERP_API_TOKEN`，工作流订单调用只进入
 模拟器。首次注册 bootstrap 名单中的用户后，重启 `agent-api` 一次以应用授权。
+
+评测 API 的容器地址为 `http://evaluation-api:8091`。它通过受限源账号核对会话和权限，最多使用两个在线连接。任务与结果写入独立的 `evaluation-mysql`，评测池默认 3 个连接，`EVALUATION_API_POOL_SIZE` 可设 1–8。Worker 只连接评测库。离线规则和工作流运行无需模型密钥。只有需要直连模型的任务才为 Worker 单独设置 `EVALUATION_MODEL_API_KEY`，未配置时不会复用在线密钥。在线账号服务故障时无法登录评测，已入队任务仍能执行。评测库故障不阻塞聊天。
 
 Windows 上已分别启动 Agent API（8090）和 ERP（8082）时，可单独接入观测：
 

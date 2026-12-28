@@ -12,7 +12,7 @@ Windows 本地使用 Agent 的 `start_web.py` 管理 VirtualBox 沙箱，以及�
 `ops/start-observability.ps1` 启动原生看板。下文 Compose 只作独立 Linux 部署参考，勿在本工作区使用 Docker Desktop。
 
 面向芯片采购平台的独立运行态与决策质量中心。Agent观测中心通过同源代理调用 Prometheus；
-“评测中心”通过 `/api/evaluations/` 代理读取 Agent MySQL 中的持久化评测报告，并提供受权限控制的评测操作。两者的
+“评测中心”通过 `/api/evaluations/` 代理读取独立评测 MySQL 中的持久化评测报告，并提供受权限控制的评测操作。两者的
 数据源、状态和故障提示互相独立。
 
 界面采用深蓝侧栏与浅色工作区，可直接访问 `/#overview` 和 `/#evaluations`，支持浏览器返回及手机布局。
@@ -49,7 +49,7 @@ cd ChipSupply-Observability
 
 ## 技术栈
 
-前端使用 HTML、CSS 和 JavaScript，原生服务使用 Python 提供同源代理。观测指标由 Prometheus 提供，评测报告通过采购助手 API 读取，数据存储在 MySQL。
+前端使用 HTML、CSS 和 JavaScript，原生服务使用 Python 提供同源代理。观测指标由 Prometheus 提供，评测报告通过独立评测 API 读取，数据存储在 MySQL。
 
 ## 使用与操作手册
 
@@ -75,27 +75,28 @@ cd ChipSupply-Observability
 
 ## 运行
 
-先执行 `docker compose config` 检查必填变量，再运行 `docker compose up --build -d`，访问
-<http://localhost:3002>。侧栏可在“Agent观测中心”和“评测中心”间切换。RabbitMQ 管理台为
+在 Linux 虚拟机执行 `python3 ops/vm_stack.py full plan` 检查服务和必填配置，再运行 `python3 ops/vm_stack.py full up`，访问
+<http://localhost:3002>。侧栏可在“Agent观测中心”和“评测中心”间切换。也可以用 [日常或评测组合](LOCAL-STACK.md#一键启动) 减少常驻服务。RabbitMQ 管理台为
 <http://localhost:15672>，Grafana 为 <http://localhost:3001>。
 
-Compose 会先运行一次性 `agent-schema-init`，再由 `decision-db-bootstrap` 为 MCP 和评测 worker
-建立最小权限账号；`evaluation-worker` 只接收 Agent MySQL 连接，不接收 ERP URL、账号、密码或
-Token。`APP_CAPABILITY_BOOTSTRAP` 可赋予 `evaluation:view` / `evaluation:maintain`，留空则默认
+Compose 先运行一次 `agent-schema-init`，再分别由 `decision-db-bootstrap` 和 `evaluation-db-bootstrap` 初始化 MCP 与评测账号。
+评测账号在独立初始化时检查，评测初始化失败不阻断 MCP 和聊天启动。`evaluation-worker` 只接收独立评测 MySQL 连接，不接收 ERP URL、账号、密码或 Token。`APP_CAPABILITY_BOOTSTRAP` 可赋予 `evaluation:view` / `evaluation:maintain`，留空则默认
 拒绝。若目标用户是首次注册，注册后重启一次 `agent-api` 以应用 bootstrap grant。
 
 ```dotenv
 APP_CAPABILITY_BOOTSTRAP=reviewer=evaluation:view,maintainer=evaluation:view|evaluation:maintain
 ```
 
-评测响应统一 `no-store`；Nginx 默认只允许 GET/HEAD，创建任务、实验、保存案例、回放、取消和设置基线使用明确的写路径白名单，正文上限 64 KiB，仍由 Agent 校验登录、来源标记和维护权限。决策证据不会写入静态文件或
+评测响应统一 `no-store`；Nginx 默认只允许 GET/HEAD，创建任务、实验、保存案例、回放、取消和设置基线使用明确的写路径白名单，正文上限 64 KiB，仍由独立评测服务校验登录、来源标记和维护权限。决策证据不会写入静态文件或
 Prometheus。fixture 结果必须称为“离线/测试证据”，不得表述为线上准确率、节省或 ROI。
 
 无请求样本时，看板显示“等待样本”；不会生成或伪造演示数据。
 
 ## Windows 本机运行
 
-Agent API 和 ERP 分别运行于 `8090`、`8082` 时，在本仓库根目录执行：
+助手监听 `8090`，ERP 监听 `8082`。评测请求单独转发到 `127.0.0.1:8091`，可通过 `EVALUATION_API_URL` 或 `serve.py --evaluation-api-url` 指定可信的评测服务地址。发布查询单独转发到 `127.0.0.1:8092`，使用 `RELEASE_API_URL` 或 `serve.py --release-api-url`。原有登录会话随请求转发，评测停服时仍能查看发布状态，中心不会把写请求重发给助手。
+
+在本仓库根目录执行以下命令。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\ops\start-observability.ps1
@@ -144,6 +145,31 @@ RabbitMQ 未启动时会显示不可用，其余服务的指标仍能正常显�
 请求诊断位于 Agent 观测页“每类问题，分别看响应 / 最近处理记录”。本人记录无需新增能力，跨账号查询需要显式 `diagnostics:view`。路径卡片统一最近 5 分钟，旧版执行耗时/费用明确标记旧口径；逐调用新费用显示完整、部分、未知或未调用模型，不把缺数据算成免费。
 
 原生 `serve.py` 的 `/telemetry/langfuse/status` 仅检查服务端配置的 `LANGFUSE_BASE_URL`，不向它转发浏览器凭据；服务不可达时停用明细中的追踪跳转。本地沿用项目启动器加载的环境。Nginx 参考部署默认将该状态标为不可用，需部署者配置同源固定健康状态接口后再启用，不能接受浏览器传入任意目标 URL。诊断和持久化评测仍可在 Langfuse/Tempo 故障时查看。
+
+## 采购成效
+
+### 录入同任务用时对照
+
+1. 通过助手已有的账号授权流程，为负责测量的人单独开通 `procurement:import`。例如在原有 `APP_CAPABILITY_BOOTSTRAP` 中给指定账号追加这项权限。`diagnostics:view` 只允许查看汇总。助手初始化会在在线库新增 `procurement_task_timings` 表。
+2. 在 **Agent观测中心 → 采购成效 → 我的数据 → 导入实测记录** 下载 CSV。每一对会自动生成相同的随机编号。保留编号及完成方式，填入相同类型、各自完成时刻和实际用时。不要录入业务单号、公司、姓名、金额或原始问题。
+3. 任务类型用“比价”“下单”或“复核”。两次必须使用同一任务输入和相同的验收标准。纯人工与助手辅助都从开始处理计到完成复核，用时为 1 至 86400 的整数秒。完成时间用北京时间 `YYYY-MM-DD HH:mm:ss`。未使用的模板行留空。
+4. 把 UTF-8 CSV 拖入文件选择框或点选文件，核对脱敏及实测声明后提交。每批至多 200 条、64 KB。重复导入相同记录不增加数量，同账号同任务同方式的内容冲突时整批回滚。保留原模板编号以便补齐另一侧。
+
+浏览器只提交校验后的匿名结构化记录到 `POST /api/diagnostics/business-value/import`。服务器按登录账号隔离，只有同一账号、任务、类型且两侧都在时间窗内的完整配对才计入用时。人工总用时减助手辅助总用时得到差值，除以人工总用时得到变化比例。更慢时照实显示多用的时间。未配对、演示记录、真实采购量与全公司收益不能混算。用户负责核实导入来源，平台无法独立验证计时过程。
+
+### 比价与转单指标
+
+登录采购助手后，在 **Agent观测中心 → 采购成效** 查看我的数据。默认最近 24 小时，支持 1、6、24 或 72 小时。当前页面每分钟更新，也可手动刷新。选择全部账号需要 `diagnostics:view`。只读接口为 `GET /api/diagnostics/business-value?hours=24&all_users=false`。统计使用同一个时间段，含起点、不含终点。页面时间为北京时间。
+
+| 指标 | 如何理解 |
+|---|---|
+| 比价转化率 | 新增且未清除的比价决策中，助手已确认 ERP 建单的占比。尚待核对的订单不算成功。 |
+| 平均下单用时 | 从决策生成到助手收到或核对到建单成功结果的平均用时，包含人工等待。未确认订单不计入。 |
+| 推荐采纳率 | 在给出推荐的决策中，有多少已成功建单且派单号、物料都能与原记录核对。缺少派单证据会单列提醒。该值不能说明推荐准确率。 |
+| 人工介入率 | 由人实际批准或驳回的决策数除以新增决策数。一条决策多次人工处理只计一次。 |
+| 模型费用估算 | 同期所有已完成的成功和失败请求，按调用时单价分别累计各币种已知小计，包含部分计价记录。未调用模型、无记录、资料不完整分开显示。 |
+
+配置 `MODEL_PRICES_JSON` 后，新请求使用当时的模型单价。例如 `{"示例模型":{"inputPerMillion":1,"outputPerMillion":2,"currency":"CNY"}}`，数值仅演示格式，实际填写每百万 Token 的供应商报价。本区费用不限于产生订单的请求，不能当作每笔订单成本。下方“Agent 成本分析”按完整计价的请求计算环比，两处在部分计价或多币种场景下会有差异。
 
 ## 结果与排查工作台
 
