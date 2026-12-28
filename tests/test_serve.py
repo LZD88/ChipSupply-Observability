@@ -233,7 +233,7 @@ class ProxyTests(unittest.TestCase):
         FakeAgent.last_cookie = None
         with running(FakeAgent) as agent:
             handler = partial(DashboardHandler, prometheus_url="http://127.0.0.1:1",
-                              agent_api_url=agent)
+                              evaluation_api_url=agent)
             with running(handler) as dashboard:
                 request = Request(
                     dashboard + "/api/evaluations/runs?size=10",
@@ -311,7 +311,7 @@ class ProxyTests(unittest.TestCase):
         with running(FakeAgent) as agent:
             handler = partial(
                 DashboardHandler, prometheus_url="http://127.0.0.1:1",
-                tempo_url="http://127.0.0.1:2", agent_api_url=agent,
+                tempo_url="http://127.0.0.1:2", evaluation_api_url=agent,
             )
             with running(handler) as dashboard:
                 for path in ("/telemetry/prometheus/ready", "/telemetry/tempo/ready"):

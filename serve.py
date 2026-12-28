@@ -96,7 +96,7 @@ def release_read_path(path):
     return bool(re.fullmatch(r"/api/prompt-releases/(?:state|versions|observations|history|capabilities|report|versions/[A-Za-z0-9_-]{1,64})", path))
 
 def diagnostic_read_path(path):
-    return path in {"/api/diagnostics/costs", "/api/diagnostics/slowdown", "/api/diagnostics/budgets"} or bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
+    return path in {"/api/diagnostics/business-value", "/api/diagnostics/costs", "/api/diagnostics/slowdown", "/api/diagnostics/budgets"} or bool(re.fullmatch(r"/api/diagnostics/requests(?:/[a-f0-9-]{36})?",path))
 
 def feedback_evidence_path(path):
     return bool(re.fullmatch(r'/api/feedback/requests/[a-f0-9-]{36}/evidence',path))
@@ -104,10 +104,13 @@ def feedback_evidence_path(path):
 
 class DashboardHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, prometheus_url, agent_api_url="http://127.0.0.1:8090",
+                 evaluation_api_url="http://127.0.0.1:8091", release_api_url="http://127.0.0.1:8092",
                  tempo_url="http://127.0.0.1:3200", langfuse_url=None, static_root=None, **kwargs):
         self.static_root = Path(static_root) if static_root is not None else ROOT
         self.prometheus_url = prometheus_url.rstrip("/")
         self.agent_api_url = agent_api_url.rstrip("/")
+        self.release_api_url = release_api_url.rstrip("/")
+        self.evaluation_api_url = evaluation_api_url.rstrip("/")
         self.tempo_url = tempo_url.rstrip("/")
         self.langfuse_url = (langfuse_url or os.getenv("LANGFUSE_BASE_URL", "http://127.0.0.1:13000")).rstrip("/")
         # Requests to the local data source should bypass system HTTP proxies.
@@ -127,9 +130,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if no_store:
             self.send_header("Cache-Control", "no-store")
             self.send_header("Pragma", "no-cache")
-        self.end_headers()
-        if not head_only:
-            self.wfile.write(body)
+        try:
+            self.end_headers()
+            if not head_only:
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            # A browser switching filters may have cancelled this response.
+            # Never translate a client disconnect into a second upstream error.
+            self.close_connection = True
 
     def _delivery_stats(self, sampler):
         queue = getattr(sampler, 'delivery_queue', None)
@@ -236,7 +244,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._reply(502, body, "application/json; charset=utf-8", head_only=head_only)
 
     def _proxy_quality(self, *, head_only=False):
-        # Only a fixed Agent origin and the evaluation prefix are reachable.
+        path = urlsplit(self.path).path
+        evaluation = path == "/api/evaluations" or path.startswith("/api/evaluations/")
+        release = release_read_path(path)
+        origin = self.evaluation_api_url if evaluation else self.release_api_url if release else self.agent_api_url
         headers = {"Accept": "application/json"}
         cookie = self.headers.get("Cookie")
         if cookie:
@@ -247,7 +258,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             if self.headers.get("Idempotency-Key"):
                 headers["Idempotency-Key"] = self.headers["Idempotency-Key"]
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        request = Request(self.agent_api_url + self.path, headers=headers,
+        request = Request(origin + self.path, headers=headers,
                           data=body, method="HEAD" if head_only else self.command)
         try:
             with self.opener.open(request, timeout=15) as response:
@@ -259,7 +270,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         error.headers.get("Content-Type", "application/json"),
                         head_only=head_only, no_store=True)
         except (URLError, TimeoutError, OSError):
-            body = json.dumps({"detail": "Evaluation API unavailable"}).encode()
+            body = json.dumps({"detail": "评测服务暂不可用" if evaluation else "发布服务暂不可用" if release else "助手服务暂不可用"}).encode()
             self._reply(502, body, "application/json; charset=utf-8",
                         head_only=head_only, no_store=True)
 
@@ -323,10 +334,13 @@ def main():
     parser.add_argument("--port", type=int, default=3002)
     parser.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
     parser.add_argument("--agent-api-url", default="http://127.0.0.1:8090")
+    parser.add_argument("--release-api-url", default=os.getenv("RELEASE_API_URL", "http://127.0.0.1:8092"))
+    parser.add_argument("--evaluation-api-url", default=os.getenv("EVALUATION_API_URL", "http://127.0.0.1:8091"))
     parser.add_argument("--tempo-url", default="http://127.0.0.1:3200")
     args = parser.parse_args()
     handler = partial(DashboardHandler, prometheus_url=args.prometheus_url,
-                      agent_api_url=args.agent_api_url, tempo_url=args.tempo_url)
+                      agent_api_url=args.agent_api_url, evaluation_api_url=args.evaluation_api_url, release_api_url=args.release_api_url,
+                      tempo_url=args.tempo_url)
     with DashboardServer((args.host, args.port), handler) as server:
         delivery_initialization_failed=False
         try:outbox=delivery_from_env()

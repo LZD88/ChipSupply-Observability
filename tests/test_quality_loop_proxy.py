@@ -13,7 +13,7 @@ class QualityLoopProxyTests(unittest.TestCase):
   # Fake upstream has no writes; valid requests reach it (501), invalid ones stay at proxy (405).
   opener=build_opener(ProxyHandler({}));identity='12345678-1234-1234-1234-123456789abc'
   with running(FakeAgent) as agent:
-   with running(partial(DashboardHandler,prometheus_url='http://127.0.0.1:1',agent_api_url=agent)) as dashboard:
+   with running(partial(DashboardHandler,prometheus_url='http://127.0.0.1:1',agent_api_url=agent,evaluation_api_url=agent)) as dashboard:
     for method,path in [('PUT',f'feedback/{identity}/review'),('POST',f'feedback/{identity}/import'),('PUT','governance/agent-real/1')]:
      request=Request(dashboard+'/api/evaluations/'+path,data=b'{}',method=method,headers={'X-Requested-With':'DeepAgent'})
      with self.assertRaises(HTTPError) as error:opener.open(request)
