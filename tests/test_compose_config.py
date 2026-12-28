@@ -27,12 +27,23 @@ class ComposeContractTests(unittest.TestCase):
         for forbidden in ("JAVA_API_BASE_URL", "JAVA_API_USERNAME", "JAVA_API_PASSWORD",
                           "ERP_API_TOKEN", "ERP_MCP_URL"):
             self.assertNotIn(forbidden, environment)
-        self.assertIn("decision-db-bootstrap", worker["depends_on"])
+        self.assertIn("evaluation-db-bootstrap", worker["depends_on"])
+        self.assertIn("evaluation-db-bootstrap", services["evaluation-api"]["depends_on"])
+        # A failed evaluation bootstrap must not block any online dependency.
+        pending = ["agent-api", "observability"]
+        online = set()
+        while pending:
+            name = pending.pop()
+            if name not in online:
+                online.add(name)
+                pending.extend(services[name].get("depends_on", ()))
+        self.assertTrue(online.isdisjoint({"evaluation-db-bootstrap", "evaluation-api", "evaluation-worker"}))
+        self.assertIn("decision-db-bootstrap", online)
         self.assertIn("agent-api", services["observability"]["depends_on"])
 
     def test_secret_variables_have_no_committed_defaults(self):
         example = (ROOT / ".env.example").read_text(encoding="utf-8")
-        for key in ("DECISION_DB_PASSWORD", "EVALUATION_DB_PASSWORD", "MCP_INVOCATION_SIGNING_SECRET"):
+        for key in ("DECISION_DB_PASSWORD", "EVALUATION_DB_PASSWORD", "EVALUATION_API_DB_PASSWORD", "MCP_INVOCATION_SIGNING_SECRET"):
             self.assertRegex(example, rf"(?m)^{key}=\s*$")
             self.assertNotRegex(self.raw, rf"\$\{{{key}:-[^}}]+\}}")
         self.assertRegex(self.raw, r"\$\{MCP_INVOCATION_SIGNING_SECRET:\?[^}]+\}")

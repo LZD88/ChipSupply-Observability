@@ -33,7 +33,6 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       DECISION_DB_PASSWORD: ${DECISION_DB_PASSWORD:?请设置 DECISION_DB_PASSWORD}
-      EVALUATION_DB_PASSWORD: ${EVALUATION_DB_PASSWORD:?请设置 EVALUATION_DB_PASSWORD}
     command:
       - sh
       - -ec
@@ -45,17 +44,63 @@ services:
         GRANT SELECT, INSERT ON agent_db.procurement_decision_events TO 'chipchain_mcp'@'%';
         GRANT SELECT, INSERT, UPDATE ON agent_db.procurement_decision_claims TO 'chipchain_mcp'@'%';
         GRANT SELECT, INSERT ON agent_db.decision_audit_actions TO 'chipchain_mcp'@'%';
-        CREATE USER IF NOT EXISTS 'chipchain_evaluation'@'%' IDENTIFIED BY '$$EVALUATION_DB_PASSWORD';
-        ALTER USER 'chipchain_evaluation'@'%' IDENTIFIED BY '$$EVALUATION_DB_PASSWORD';
-        GRANT SELECT ON agent_db.evaluation_suite_versions TO 'chipchain_evaluation'@'%';
-        GRANT SELECT, UPDATE ON agent_db.evaluation_runs TO 'chipchain_evaluation'@'%';
-        GRANT SELECT, INSERT, UPDATE ON agent_db.evaluation_cases TO 'chipchain_evaluation'@'%';
-        GRANT SELECT, INSERT, UPDATE ON agent_db.evaluation_assertion_results TO 'chipchain_evaluation'@'%';
         FLUSH PRIVILEGES;
         SQL
     depends_on:
       mysql: {condition: service_healthy}
       agent-schema-init: {condition: service_completed_successfully}
+    restart: "no"
+
+  evaluation-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${EVALUATION_MYSQL_ROOT_PASSWORD:-}
+      MYSQL_DATABASE: evaluation_db
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_bin", "--max-connections=40", "--innodb-buffer-pool-size=128M"]
+    volumes: ["evaluation-data:/var/lib/mysql"]
+    mem_limit: 768m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  evaluation-source-bootstrap:
+    build: ../ChipChain-Procurement-Agent
+    command: ["python", "-m", "agent.schema_init"]
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: agent_db
+      EVALUATION_PROVISION_SOURCE: "1"
+      EVALUATION_DB_ACCOUNT_HOST: "%"
+      EVALUATION_SOURCE_USER: chipchain_eval_source
+      EVALUATION_SOURCE_PASSWORD: ${EVALUATION_SOURCE_PASSWORD:-}
+      RELEASE_SOURCE_USER: chipchain_release_source
+      RELEASE_SOURCE_PASSWORD: ${RELEASE_SOURCE_PASSWORD:-}
+    depends_on:
+      agent-schema-init: {condition: service_completed_successfully}
+    restart: "no"
+
+  evaluation-db-bootstrap:
+    build: ../ChipChain-Procurement-Agent
+    command: ["python", "-m", "agent.evaluation.database_init", "--grants"]
+    environment:
+      EVALUATION_DB_HOST: evaluation-mysql
+      EVALUATION_DB_ACCOUNT_HOST: "%"
+      EVALUATION_ADMIN_DB_USER: root
+      EVALUATION_ADMIN_DB_PASSWORD: ${EVALUATION_MYSQL_ROOT_PASSWORD:-}
+      EVALUATION_DB_USER: chipchain_evaluation
+      EVALUATION_DB_PASSWORD: ${EVALUATION_DB_PASSWORD:-}
+      EVALUATION_API_DB_USER: chipchain_eval_api
+      EVALUATION_API_DB_PASSWORD: ${EVALUATION_API_DB_PASSWORD:-}
+      EVALUATION_RELEASE_DB_USER: chipchain_eval_release
+      EVALUATION_RELEASE_DB_PASSWORD: ${EVALUATION_RELEASE_DB_PASSWORD:-}
+    depends_on:
+      evaluation-mysql: {condition: service_healthy}
     restart: "no"
 
   redis:
@@ -150,10 +195,12 @@ services:
       CORS_ORIGINS: http://localhost:3000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: chipchain-procurement-agent
+      MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
       DEEPSEEK_INPUT_USD_PER_M_TOKENS: ${DEEPSEEK_INPUT_USD_PER_M_TOKENS:-0.28}
       DEEPSEEK_OUTPUT_USD_PER_M_TOKENS: ${DEEPSEEK_OUTPUT_USD_PER_M_TOKENS:-0.42}
       MCP_INVOCATION_SIGNING_SECRET: ${MCP_INVOCATION_SIGNING_SECRET}
       APP_CAPABILITY_BOOTSTRAP: ${APP_CAPABILITY_BOOTSTRAP:-}
+      AGENT_PROMPT_RELEASES_ENABLED: ${AGENT_PROMPT_RELEASES_ENABLED:-false}
       DECISION_EVIDENCE_RETENTION_DAYS: ${DECISION_EVIDENCE_RETENTION_DAYS:-90}
     ports: ["8090:8090"]
     depends_on:
@@ -161,19 +208,76 @@ services:
       mcp: {condition: service_started}
     restart: on-failure
 
+  release-api:
+    build: ../ChipChain-Procurement-Agent
+    command: ["python", "-m", "uvicorn", "api_view.release_main:app", "--host", "0.0.0.0", "--port", "8092"]
+    environment:
+      PYTHON_DOTENV_DISABLED: "1"
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: agent_db
+      RELEASE_SOURCE_USER: chipchain_release_source
+      RELEASE_SOURCE_PASSWORD: ${RELEASE_SOURCE_PASSWORD:-}
+      EVALUATION_DB_HOST: evaluation-mysql
+      EVALUATION_DB_PORT: 3306
+      EVALUATION_DB_NAME: evaluation_db
+      EVALUATION_RELEASE_DB_USER: chipchain_eval_release
+      EVALUATION_RELEASE_DB_PASSWORD: ${EVALUATION_RELEASE_DB_PASSWORD:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+      MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
+      AGENT_PROMPT_RELEASES_ENABLED: ${AGENT_PROMPT_RELEASES_ENABLED:-false}
+    expose: ["8092"]
+    depends_on:
+      evaluation-source-bootstrap: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: on-failure
+
+  evaluation-api:
+    build: ../ChipChain-Procurement-Agent
+    command: ["python", "-m", "uvicorn", "api_view.evaluation_main:app", "--host", "0.0.0.0", "--port", "8091"]
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: agent_db
+      MYSQL_AUTO_CREATE_DATABASE: "false"
+      PYTHON_DOTENV_DISABLED: "1"
+      EVALUATION_SOURCE_USER: chipchain_eval_source
+      EVALUATION_SOURCE_PASSWORD: ${EVALUATION_SOURCE_PASSWORD:-}
+      EVALUATION_DB_HOST: evaluation-mysql
+      EVALUATION_DB_PORT: 3306
+      EVALUATION_DB_NAME: evaluation_db
+      EVALUATION_API_DB_USER: chipchain_eval_api
+      EVALUATION_API_DB_PASSWORD: ${EVALUATION_API_DB_PASSWORD:-}
+      EVALUATION_API_POOL_SIZE: ${EVALUATION_API_POOL_SIZE:-3}
+      MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
+    expose: ["8091"]
+    depends_on:
+      evaluation-source-bootstrap: {condition: service_completed_successfully}
+      evaluation-db-bootstrap: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
   evaluation-worker:
     build: ../ChipChain-Procurement-Agent
     command: ["python", "-m", "agent.evaluation.worker"]
     environment:
-      EVALUATION_DB_HOST: mysql
+      EVALUATION_DB_HOST: evaluation-mysql
       EVALUATION_DB_PORT: 3306
       EVALUATION_DB_USER: chipchain_evaluation
-      EVALUATION_DB_PASSWORD: ${EVALUATION_DB_PASSWORD}
-      EVALUATION_DB_NAME: agent_db
+      EVALUATION_DB_PASSWORD: ${EVALUATION_DB_PASSWORD:-}
+      EVALUATION_DB_NAME: evaluation_db
       EVALUATION_WORKER_POLL_SECONDS: ${EVALUATION_WORKER_POLL_SECONDS:-2}
       EVALUATION_WORKER_LEASE_SECONDS: ${EVALUATION_WORKER_LEASE_SECONDS:-120}
     depends_on:
-      decision-db-bootstrap: {condition: service_completed_successfully}
+      evaluation-db-bootstrap: {condition: service_completed_successfully}
     restart: unless-stopped
 
   frontend:
@@ -226,6 +330,7 @@ services:
 
 volumes:
   mysql-data:
+  evaluation-data:
   redis-data:
   rabbitmq-data:
   prometheus-data:
