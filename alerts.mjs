@@ -5,6 +5,7 @@ export function alertPresentation(rule){
  let target='';
  if(rule.targetSeconds) target=` · ${rule.targetSeconds} 秒内首答占比 ≥ ${(rule.threshold*100).toLocaleString()}%`;
  else if(rule.route&&rule.unit==='seconds') target=` · P95 目标 ≤ ${rule.threshold} 秒`;
+ else if(rule.id==='inbox_wait') target=` · 最久等待 ${Number.isFinite(rule.value)?Math.floor(rule.value)+' 秒':'未知'} · 上限 ${rule.threshold} 秒`;
  return `${statuses[rule.status]||rule.status} · ${rule.label}${target} · 持续 ${rule.durationSeconds} 秒${rule.minSamples?'，至少 '+rule.minSamples+' 个样本':''}`;
 }
 function investigationButton(item) {

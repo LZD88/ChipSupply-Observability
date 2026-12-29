@@ -46,6 +46,11 @@ groups:
         for: 2m
         labels: {severity: warning}
         annotations: {summary: "Oldest evaluation task waits over 300 seconds"}
+      - alert: EvaluationFailureInboxDelayed
+        expr: max(agent_failure_inbox_oldest_seconds) > 300
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "线上失败案例等待同步超过五分钟"}
       - alert: AgentPromptCanaryAutoRollback
         expr: sum(increase(agent_prompt_canary_auto_rollback_total[5m])) > 0
         for: 0m

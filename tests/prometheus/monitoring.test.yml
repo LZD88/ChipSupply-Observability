@@ -2,6 +2,25 @@ rule_files:
   - ../../ops/prometheus/quality-alerts.yml
 evaluation_interval: 30s
 tests:
+  - name: shared-failure-inbox-age
+    interval: 30s
+    input_series:
+      - series: 'agent_failure_inbox_oldest_seconds{instance="a"}'
+        values: '300 301 331 361 391 421 0'
+      - series: 'agent_failure_inbox_oldest_seconds{instance="b"}'
+        values: '300 301 331 361 391 421 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: EvaluationFailureInboxDelayed
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: EvaluationFailureInboxDelayed
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "线上失败案例等待同步超过五分钟"}
+      - eval_time: 3m
+        alertname: EvaluationFailureInboxDelayed
+        exp_alerts: []
   - name: completed-fast-with-slow-interrupted-requests
     interval: 30s
     input_series:

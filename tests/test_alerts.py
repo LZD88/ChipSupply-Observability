@@ -9,7 +9,7 @@ class AlertTests(unittest.TestCase):
  def test_samples_duration_unknown_recovery_and_restart(self):
   with tempfile.TemporaryDirectory() as directory:
    store=AlertStore(Path(directory)/'alerts.json')
-   bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400,'canary_auto_rollback':1,
+   bad={'samples':30,'failures':10,'p95':12,'workers':0,'waiting':400,'inbox_wait':301,'canary_auto_rollback':1,
         'standard_quote_first_answer':6,'standard_quote_first_answer_samples':20,
         'lightweight_first_answer':11,'lightweight_first_answer_samples':20,
         'standard_quote_first_answer_target':.8,'standard_quote_first_answer_target_samples':30,
@@ -18,7 +18,7 @@ class AlertTests(unittest.TestCase):
    for stamp in (30,60,90,120):state=store.observe(bad,now=stamp)
    self.assertTrue(all(r['status']=='FIRING' for r in state['rules']))
    state=store.observe({},now=130);self.assertTrue(all(r['status']=='UNKNOWN' for r in state['rules']));self.assertFalse(any(e['status']=='RECOVERED' for e in state['events']))
-   healthy={**bad,'failures':0,'p95':1,'workers':1,'waiting':0,'canary_auto_rollback':0,
+   healthy={**bad,'failures':0,'p95':1,'workers':1,'waiting':0,'inbox_wait':0,'canary_auto_rollback':0,
             'standard_quote_first_answer':1,'lightweight_first_answer':1,
             'standard_quote_first_answer_target':1,'lightweight_first_answer_target':1}
    state=store.observe(healthy,now=140);self.assertEqual(state['rules'][0]['status'],'RECOVERING')

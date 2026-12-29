@@ -22,6 +22,7 @@ QUERIES = {
     'p95':'histogram_quantile(0.95,sum by(le)(rate(agent_application_duration_v2_seconds_bucket{status=~"success|failure"}[5m])))',
     'workers':'sum(agent_evaluation_workers_online)',
     'waiting':'max(agent_evaluation_queue_oldest_seconds)',
+    'inbox_wait':'max(agent_failure_inbox_oldest_seconds)',
     'canary_auto_rollback':'sum(increase(agent_prompt_canary_auto_rollback_total[5m]))',
 }
 RULES = {
@@ -29,6 +30,7 @@ RULES = {
     'slow_requests':{'label':'请求持续偏慢','threshold':10,'durationSeconds':120,'minSamples':20,'unit':'seconds'},
     'worker_offline':{'label':'评测执行进程离线','threshold':1,'durationSeconds':60,'minSamples':None,'unit':'workers'},
     'queue_wait':{'label':'评测排队等待过长','threshold':300,'durationSeconds':120,'minSamples':None,'unit':'seconds'},
+    'inbox_wait':{'label':'线上失败案例同步积压','threshold':300,'durationSeconds':120,'minSamples':None,'unit':'seconds'},
     'canary_auto_rollback':{'label':'提示词试用触发自动止损','threshold':0,'durationSeconds':0,'minSamples':None,'unit':'events'},
 }
 FIRST_ANSWER_RULES = {
@@ -103,6 +105,7 @@ class AlertStore:
             overall_values={
                 'failure_rate':failure_rate,'slow_requests':values.get('p95'),
                 'worker_offline':values.get('workers'),'queue_wait':values.get('waiting'),
+                'inbox_wait':values.get('inbox_wait'),
                 'canary_auto_rollback':values.get('canary_auto_rollback'),
             }
             gap=self.last_observed is not None and (now-self.last_observed>65 or now<self.last_observed)
@@ -110,6 +113,8 @@ class AlertStore:
             for key,rule in self.rules.items():
                 route=rule.get('route')
                 samples=values.get(f'{key}_samples') if route else total_samples
+                if key == 'inbox_wait':
+                    samples = None
                 value=values.get(key) if route else overall_values[key]
                 sufficient=finite(value) and (rule['minSamples'] is None or finite(samples) and samples>=rule['minSamples'])
                 previous=self.states.get(key,{'status':'UNKNOWN','pendingSince':None,'active':False})
